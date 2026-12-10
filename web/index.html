@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fund tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Fund tracker</h1>
+  <nav><a href="/" aria-current="page">Dashboard</a><a href="/manage.html">Accounts &amp; entries</a></nav>
+  <div class="status"><span id="price-status"></span><button class="btn small" id="refresh">Update prices</button></div>
+</header>
+<main>
+  <section id="empty" class="empty-state hidden">
+    <h2>Nothing to show yet</h2>
+    <p>Add your funds, accounts and transactions, and the charts will appear here.</p>
+    <p><a class="btn primary" href="/manage.html">Set up accounts</a></p>
+  </section>
+
+  <section id="dash" class="hidden">
+    <div class="filters" id="filters">
+      <div class="segmented" id="range" role="group" aria-label="Time range"></div>
+      <span id="dim-filters" style="display:contents"></span>
+      <span class="spacer"></span>
+      <label class="inline">Split by
+        <select id="group-by">
+          <option value="none">Nothing (total)</option>
+          <option value="kind">Invested / savings</option>
+          <option value="owner">Owner</option>
+          <option value="account_type">Account type</option>
+          <option value="provider">Bank or platform</option>
+          <option value="account">Account</option>
+          <option value="fund">Fund</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="alerts"></div>
+
+    <div class="tiles">
+      <div class="tile"><div class="label">Value now</div><div class="value" id="t-value"></div><div class="sub" id="t-value-sub"></div></div>
+      <div class="tile"><div class="label">Paid in (net)</div><div class="value" id="t-paid"></div><div class="sub">money in minus money out</div></div>
+      <div class="tile"><div class="label">Gain overall</div><div class="value" id="t-gain"></div><div class="sub" id="t-gain-sub"></div></div>
+      <div class="tile"><div class="label" id="t-period-label">Gain in period</div><div class="value" id="t-period"></div><div class="sub" id="t-period-sub"></div></div>
+      <div class="tile"><div class="label">Invested vs savings</div>
+        <div class="splitbar" id="t-split" aria-hidden="true"></div>
+        <div class="sub" id="t-split-sub"></div></div>
+    </div>
+
+    <div class="card">
+      <h2 id="value-title">Value over time</h2>
+      <p class="caption" id="value-caption"></p>
+      <div class="legend" id="value-legend"></div>
+      <div class="chart" id="value-chart"></div>
+    </div>
+
+    <div class="card">
+      <h2>Growth compared with fund prices</h2>
+      <p class="caption" id="compare-caption"></p>
+      <div class="legend" id="compare-legend"></div>
+      <div class="chart short" id="compare-chart"></div>
+    </div>
+
+    <div class="card">
+      <h2>Holdings now</h2>
+      <p class="caption" id="table-caption"></p>
+      <div class="table-wrap"><table class="data" id="holdings-table"></table></div>
+    </div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

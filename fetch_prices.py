@@ -37,8 +37,10 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import db
+
 HERE = Path(__file__).resolve().parent
-DEFAULT_DB = HERE / "data" / "tracker.db"
+DEFAULT_DB = db.DEFAULT_DB
 DEFAULT_FUNDS = HERE / "funds.csv"
 DEFAULT_LOG = HERE / "data" / "fetch_prices.log"
 
@@ -69,31 +71,8 @@ class FetchError(Exception):
 # Database
 # --------------------------------------------------------------------------
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS funds (
-    isin            TEXT PRIMARY KEY,
-    name            TEXT,
-    label           TEXT,
-    ft_xid          TEXT,
-    quote_currency  TEXT,
-    added_on        TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS prices (
-    isin        TEXT NOT NULL REFERENCES funds(isin),
-    date        TEXT NOT NULL,          -- YYYY-MM-DD
-    price_gbp   REAL NOT NULL,          -- always pounds
-    source      TEXT NOT NULL,
-    fetched_at  TEXT NOT NULL,
-    PRIMARY KEY (isin, date)
-);
-"""
-
-
 def connect(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    conn.executescript(SCHEMA)
-    return conn
+    return db.connect(db_path)
 
 
 def upsert_fund(conn, isin, label=None, name=None, xid=None, ccy=None):
@@ -354,7 +333,11 @@ def main(argv=None) -> int:
     if args.isin:
         funds = [(i.strip().upper(), None) for i in args.isin]
     else:
-        funds = read_funds_file(args.funds)
+        funds = read_funds_file(args.funds) if args.funds.exists() else []
+        # Funds added from the dashboard live only in the database.
+        listed = {isin for isin, _ in funds}
+        funds += [(r[0], None) for r in conn.execute("SELECT isin FROM funds ORDER BY isin")
+                  if r[0] not in listed]
     if not funds:
         log.warning("no funds to update")
         return 0

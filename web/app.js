@@ -1,0 +1,526 @@
+import { renderTimeChart, fmtDate } from "./charts.js";
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+const gbp0 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
+const gbp2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = new Intl.NumberFormat("en-GB", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
+const gbp4 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const units = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 4 });
+function gbpCompact(v) {
+  const a = Math.abs(v);
+  if (a >= 1e6) return `£${+(v / 1e6).toFixed(2)}m`;
+  if (a >= 1e4) return `£${Math.round(v / 1e3)}k`;
+  if (a >= 1e3) return `£${+(v / 1e3).toFixed(1)}k`;
+  return `£${Math.round(v)}`;
+}
+const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + gbp0.format(Math.abs(v));
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const STORE_KEY = "fund-tracker-view-v1";
+const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+const state = {
+  range: saved.range || "ALL",
+  groupBy: saved.groupBy || "none",
+  // Store what is *unticked*, so new accounts and funds appear ticked.
+  excluded: Object.fromEntries(["owner", "account_type", "provider", "account", "fund"]
+    .map(k => [k, new Set(saved.excluded?.[k] || [])])),
+};
+function persist() {
+  localStorage.setItem(STORE_KEY, JSON.stringify({
+    range: state.range, groupBy: state.groupBy,
+    excluded: Object.fromEntries(Object.entries(state.excluded).map(([k, s]) => [k, [...s]])),
+  }));
+}
+
+const RANGES = [["1M", 1], ["3M", 3], ["6M", 6], ["YTD", 0], ["1Y", 12], ["3Y", 36], ["5Y", 60], ["ALL", null]];
+const CASH = "__cash__";
+const NONE = "__none__";
+const KIND_LABEL = { invest: "Invested", savings: "Savings" };
+const SLOTS = 8;
+
+let data = null;
+let accounts = new Map();
+let funds = new Map();
+
+// ---------------------------------------------------------------------------
+// Dimensions
+// ---------------------------------------------------------------------------
+function fundLabel(isin) {
+  const f = funds.get(isin);
+  return f ? (f.label || f.name || isin) : isin;
+}
+function keyOf(h, dim) {
+  const a = accounts.get(h.account_id);
+  switch (dim) {
+    case "owner": return a.owner;
+    case "account_type": return a.account_type;
+    case "provider": return a.provider || NONE;
+    case "account": return String(a.id);
+    case "fund": return h.isin || CASH;
+    case "kind": return a.kind;
+    default: return "total";
+  }
+}
+function labelOf(dim, key) {
+  if (key === NONE) return "(no bank or platform)";
+  if (dim === "account") { const a = accounts.get(Number(key)); return a ? a.name : key; }
+  if (dim === "fund") return key === CASH ? "Cash savings" : fundLabel(key);
+  if (dim === "kind") return KIND_LABEL[key];
+  if (dim === "total") return "Total value";
+  return key;
+}
+function subLabel(dim, key) {
+  if (dim === "account") { const a = accounts.get(Number(key)); return a ? `${a.owner} · ${a.account_type}` : ""; }
+  if (dim === "fund" && key !== CASH) return key;
+  return "";
+}
+
+// All keys for a dimension, in a fixed order, so colours follow the entity.
+function dimKeys(dim) {
+  const keys = new Set();
+  if (dim === "fund") {
+    for (const f of data.funds) keys.add(f.isin);
+    if (data.holdings.some(h => !h.isin)) keys.add(CASH);
+  } else if (dim === "kind") {
+    return ["invest", "savings"].filter(k => data.accounts.some(a => a.kind === k));
+  } else if (dim === "total") {
+    return ["total"];
+  } else {
+    for (const a of data.accounts) keys.add(keyOf({ account_id: a.id, isin: null }, dim));
+  }
+  return [...keys].sort((x, y) => labelOf(dim, x).localeCompare(labelOf(dim, y)));
+}
+
+function colourFor(dim, key) {
+  const keys = dimKeys(dim);
+  const i = keys.indexOf(key);
+  if (keys.length > SLOTS && i >= SLOTS - 1) return { key: "__other__", color: "var(--series-other)", name: "Other" };
+  return { key, color: `var(--series-${(i % SLOTS) + 1})`, name: labelOf(dim, key) };
+}
+
+function selected(h) {
+  const a = accounts.get(h.account_id);
+  if (!a) return false;
+  for (const dim of ["owner", "account_type", "provider", "account", "fund"]) {
+    if (state.excluded[dim].has(keyOf(h, dim))) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Filters UI
+// ---------------------------------------------------------------------------
+const DIMS = [["owner", "Owner"], ["account_type", "Account type"], ["provider", "Bank or platform"], ["account", "Account"], ["fund", "Fund"]];
+
+function buildFilters() {
+  const range = document.getElementById("range");
+  range.textContent = "";
+  for (const [key] of RANGES) {
+    const b = document.createElement("button");
+    b.textContent = key === "ALL" ? "All" : key;
+    b.setAttribute("aria-pressed", String(state.range === key));
+    b.onclick = () => { state.range = key; persist(); buildFilters(); render(); };
+    range.appendChild(b);
+  }
+
+  const wrap = document.getElementById("dim-filters");
+  const openDim = wrap.querySelector("details[open]")?.dataset.dim;
+  wrap.textContent = "";
+  for (const [dim, title] of DIMS) {
+    const keys = dimKeys(dim);
+    if (!keys.length) continue;
+    const det = document.createElement("details");
+    det.className = "dropdown";
+    det.dataset.dim = dim;
+    if (dim === openDim) det.open = true;
+    const sum = document.createElement("summary");
+    const excludedCount = keys.filter(k => state.excluded[dim].has(k)).length;
+    sum.append(title + " ");
+    const c = document.createElement("span");
+    c.className = "count";
+    c.textContent = excludedCount ? `${keys.length - excludedCount} of ${keys.length}` : "all";
+    sum.appendChild(c);
+    det.appendChild(sum);
+
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    for (const [txt, fn] of [["Select all", () => keys.forEach(k => state.excluded[dim].delete(k))],
+                             ["Clear", () => keys.forEach(k => state.excluded[dim].add(k))]]) {
+      const b = document.createElement("button");
+      b.className = "btn small"; b.type = "button"; b.textContent = txt;
+      b.onclick = () => { fn(); persist(); buildFilters(); render(); };
+      actions.appendChild(b);
+    }
+    panel.appendChild(actions);
+    for (const k of keys) {
+      const lab = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = !state.excluded[dim].has(k);
+      cb.onchange = () => {
+        cb.checked ? state.excluded[dim].delete(k) : state.excluded[dim].add(k);
+        persist(); buildFilters(); render();
+      };
+      const name = document.createElement("span");
+      name.textContent = labelOf(dim, k);
+      lab.append(cb, name);
+      const sub = subLabel(dim, k);
+      if (sub) { const s = document.createElement("span"); s.className = "sub"; s.textContent = sub; lab.appendChild(s); }
+      panel.appendChild(lab);
+    }
+    det.appendChild(panel);
+    det.addEventListener("toggle", () => {
+      if (!det.open) return;
+      wrap.querySelectorAll("details[open]").forEach(o => o !== det && (o.open = false));
+      // Keep the list on screen when the button is near the right edge.
+      panel.style.left = ""; panel.style.right = "";
+      if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8 && getComputedStyle(panel).position === "absolute") {
+        panel.style.left = "auto"; panel.style.right = "0";
+      }
+    });
+    wrap.appendChild(det);
+  }
+
+  const gb = document.getElementById("group-by");
+  gb.value = state.groupBy;
+  gb.onchange = () => { state.groupBy = gb.value; persist(); render(); };
+}
+document.addEventListener("click", ev => {
+  for (const d of document.querySelectorAll(".dropdown[open]")) if (!d.contains(ev.target)) d.open = false;
+});
+
+// ---------------------------------------------------------------------------
+// Calculations
+// ---------------------------------------------------------------------------
+function rangeStart(sel) {
+  const dates = data.dates;
+  const n = dates.length;
+  if (state.range === "ALL") {
+    for (let i = 0; i < n; i++) if (sel.some(h => h.value[i] || h.paid[i])) return i;
+    return n - 1;
+  }
+  const end = new Date(dates[n - 1] + "T00:00:00Z");
+  let start;
+  if (state.range === "YTD") start = new Date(Date.UTC(end.getUTCFullYear(), 0, 1));
+  else {
+    const months = RANGES.find(r => r[0] === state.range)[1];
+    start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months, end.getUTCDate()));
+  }
+  const iso = start.toISOString().slice(0, 10);
+  const i = dates.findIndex(d => d >= iso);
+  return i < 0 ? 0 : i;
+}
+
+function sampleIdx(start, end, max = 500) {
+  const step = Math.max(1, Math.ceil((end - start + 1) / max));
+  const idx = [];
+  for (let i = start; i <= end; i += step) idx.push(i);
+  if (idx[idx.length - 1] !== end) idx.push(end);
+  return idx;
+}
+
+function sum(sel, field, n) {
+  const out = new Array(n).fill(0);
+  for (const h of sel) for (let i = 0; i < n; i++) out[i] += h[field][i];
+  return out;
+}
+
+// Time-weighted growth index: strips out money paid in and taken out, so it
+// can sit beside a fund's own price.
+function growthIndex(value, paid, start, end) {
+  const out = [];
+  let idx = 100;
+  for (let i = start; i <= end; i++) {
+    if (i > start && value[i - 1] > 0.005) {
+      const flow = paid[i] - paid[i - 1];
+      idx *= (value[i] - flow) / value[i - 1];
+    }
+    out.push(value[i] > 0.005 || i === start ? idx : null);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+function setText(id, text, cls) {
+  const e = document.getElementById(id);
+  e.textContent = text;
+  e.classList.remove("good", "bad");
+  if (cls) e.classList.add(cls);
+}
+const tone = v => (v > 0.005 ? "good" : v < -0.005 ? "bad" : null);
+
+function legend(id, items) {
+  const box = document.getElementById(id);
+  box.textContent = "";
+  for (const it of items) {
+    const s = document.createElement("span");
+    const k = document.createElement("i");
+    k.className = it.line ? "ln" + (it.dash ? " dash" : "") : "sw";
+    if (it.line) k.style.borderTopColor = it.color; else k.style.background = it.color;
+    s.append(k, it.name);
+    box.appendChild(s);
+  }
+}
+
+function render() {
+  const n = data.dates.length;
+  const sel = data.holdings.filter(selected);
+  const end = n - 1;
+  const start = rangeStart(sel);
+  const idx = sampleIdx(start, end);
+  const dates = idx.map(i => data.dates[i]);
+  const value = sum(sel, "value", n);
+  const paid = sum(sel, "paid", n);
+
+  // ---- tiles
+  const v = value[end], p = paid[end], g = v - p;
+  setText("t-value", gbp0.format(v));
+  setText("t-value-sub", `${sel.length} holding${sel.length === 1 ? "" : "s"} selected`);
+  setText("t-paid", gbp0.format(p));
+  setText("t-gain", signed(g), tone(g));
+  setText("t-gain-sub", p > 0 ? `${pct.format(g / p)} of money paid in` : "");
+  const periodGain = (value[end] - value[start]) - (paid[end] - paid[start]);
+  setText("t-period-label", state.range === "ALL" ? "Gain since the start" : `Gain since ${fmtDate(data.dates[start], true)}`);
+  setText("t-period", signed(periodGain), tone(periodGain));
+  const tw = growthIndex(value, paid, start, end).filter(x => x != null);
+  setText("t-period-sub", tw.length > 1 ? `${pct.format(tw[tw.length - 1] / 100 - 1)} growth, ignoring money in and out` : "");
+
+  const inv = sel.filter(h => h.isin).reduce((s, h) => s + h.value[end], 0);
+  const sav = sel.filter(h => !h.isin).reduce((s, h) => s + h.value[end], 0);
+  const split = document.getElementById("t-split");
+  split.textContent = "";
+  const tot = inv + sav;
+  for (const [amt, col] of [[inv, "var(--series-1)"], [sav, "var(--series-2)"]]) {
+    if (amt <= 0) continue;
+    const s = document.createElement("span");
+    s.style.width = `${(amt / tot) * 100}%`;
+    s.style.background = col;
+    split.appendChild(s);
+  }
+  const ss = document.getElementById("t-split-sub");
+  ss.textContent = "";
+  for (const [name, amt, col] of [["Invested", inv, "var(--series-1)"], ["Savings", sav, "var(--series-2)"]]) {
+    const k = document.createElement("span"); k.className = "key";
+    const i = document.createElement("i"); i.style.background = col;
+    k.append(i, `${name} ${gbp0.format(amt)}${tot ? ` (${Math.round((amt / tot) * 100)}%)` : ""}`);
+    ss.appendChild(k);
+  }
+
+  // ---- value chart
+  const dim = state.groupBy === "none" ? "total" : state.groupBy;
+  const groups = new Map();
+  for (const h of sel) {
+    const c = colourFor(dim, keyOf(h, dim));
+    if (!groups.has(c.key)) groups.set(c.key, { ...c, values: new Array(n).fill(0), order: dimKeys(dim).indexOf(c.key) });
+    const gv = groups.get(c.key).values;
+    for (let i = 0; i < n; i++) gv[i] += h.value[i];
+  }
+  const ordered = [...groups.values()].sort((a, b) => (a.key === "__other__") - (b.key === "__other__") || a.order - b.order);
+  const series = ordered.map(gr => ({ name: gr.name, color: gr.color, type: "area", values: idx.map(i => gr.values[i]) }));
+  series.push({ name: "Paid in (net)", color: "var(--text-primary)", type: "line", dash: true, values: idx.map(i => paid[i]) });
+
+  document.getElementById("value-title").textContent =
+    dim === "total" ? "Value over time" : `Value over time, by ${document.getElementById("group-by").selectedOptions[0].textContent.toLowerCase()}`;
+  document.getElementById("value-caption").textContent =
+    `In pounds, ${fmtDate(dates[0], true)} to ${fmtDate(dates[dates.length - 1], true)}. ` +
+    "The dashed line is money paid in, so the gap above it is gain. Fund prices carry forward over weekends and holidays.";
+  legend("value-legend", [
+    ...(dim === "total" ? [] : ordered.map(gr => ({ name: gr.name, color: gr.color }))),
+    ...(dim === "total" ? [{ name: "Value", color: ordered[0]?.color || "var(--series-1)" }] : []),
+    { name: "Paid in (net)", color: "var(--text-primary)", line: true, dash: true },
+  ]);
+  renderTimeChart(document.getElementById("value-chart"), {
+    dates, series: sel.length ? series : [],
+    yFormat: gbpCompact, tipFormat: v => gbp0.format(v),
+    ariaLabel: "Value in pounds over time",
+    emptyText: "Nothing selected. Tick some accounts or funds above.",
+    tooltipExtra: k => {
+      const i = idx[k];
+      return [
+        { name: "Total value", value: value[i] },
+        { name: "Gain", value: value[i] - paid[i] },
+      ];
+    },
+  });
+
+  // ---- comparison chart
+  const compare = [];
+  const growth = growthIndex(value, paid, start, end);
+  if (sel.length) compare.push({ name: "Your selection", color: "var(--text-primary)", type: "line", values: idx.map(i => growth[i - start]) });
+  const shownFunds = dimKeys("fund").filter(k => k !== CASH && !state.excluded.fund.has(k));
+  for (const isin of shownFunds.slice(0, SLOTS)) {
+    const f = funds.get(isin);
+    const c = colourFor("fund", isin);
+    let basePrice = null;
+    const vals = idx.map(i => {
+      const p = f.prices[i];
+      if (p == null) return null;
+      if (basePrice == null) basePrice = p;
+      return (p / basePrice) * 100;
+    });
+    compare.push({ name: c.name, color: c.color, type: "line", values: vals });
+  }
+  document.getElementById("compare-caption").textContent =
+    `Each line starts at 100 on ${fmtDate(dates[0], true)}. Fund lines are the plain unit price. ` +
+    "“Your selection” is time-weighted: it ignores money paid in or taken out, so it shows how the holdings grew." +
+    (shownFunds.length > SLOTS ? ` Showing the first ${SLOTS} ticked funds.` : "");
+  legend("compare-legend", compare.map(s => ({ name: s.name, color: s.color, line: true })));
+  renderTimeChart(document.getElementById("compare-chart"), {
+    dates, series: compare,
+    yFormat: v => v.toFixed(0), tipFormat: v => v.toFixed(1),
+    ariaLabel: "Growth compared with fund prices, starting at 100",
+    emptyText: "Tick a fund to compare.",
+  });
+
+  renderTable(sel, end);
+}
+
+function renderTable(sel, end) {
+  const t = document.getElementById("holdings-table");
+  t.textContent = "";
+  const thead = t.createTHead().insertRow();
+  for (const [h, num] of [["Account", 0], ["Owner", 0], ["Type", 0], ["Units", 1], ["Price", 1], ["Value", 1], ["Paid in", 1], ["Gain", 1], ["Gain %", 1]]) {
+    const th = document.createElement("th");
+    th.textContent = h;
+    if (num) th.className = "num";
+    thead.appendChild(th);
+  }
+  const body = t.createTBody();
+  const byAccount = new Map();
+  for (const h of sel) {
+    if (!byAccount.has(h.account_id)) byAccount.set(h.account_id, []);
+    byAccount.get(h.account_id).push(h);
+  }
+  const cell = (row, text, cls) => { const c = row.insertCell(); c.textContent = text; if (cls) c.className = cls; return c; };
+  const ids = [...byAccount.keys()].sort((x, y) => {
+    const a = accounts.get(x), b = accounts.get(y);
+    return a.owner.localeCompare(b.owner) || a.account_type.localeCompare(b.account_type) || a.name.localeCompare(b.name);
+  });
+  let totV = 0, totP = 0;
+  for (const id of ids) {
+    const a = accounts.get(id);
+    const hs = byAccount.get(id);
+    const v = hs.reduce((s, h) => s + h.value[end], 0);
+    const p = hs.reduce((s, h) => s + h.paid[end], 0);
+    totV += v; totP += p;
+    const r = body.insertRow();
+    r.className = "group";
+    cell(r, a.name + (a.provider ? ` (${a.provider})` : ""));
+    cell(r, a.owner); cell(r, a.account_type);
+    cell(r, "", "num"); cell(r, a.kind === "savings" && a.interest_rate != null ? `${a.interest_rate}%` : "", "num");
+    cell(r, gbp2.format(v), "num"); cell(r, gbp2.format(p), "num");
+    cell(r, signed(v - p), "num " + (tone(v - p) || ""));
+    cell(r, p > 0 ? pct.format((v - p) / p) : "", "num");
+    if (a.kind === "invest") {
+      for (const h of hs.sort((x, y) => fundLabel(x.isin).localeCompare(fundLabel(y.isin)))) {
+        const f = funds.get(h.isin);
+        const fr = body.insertRow();
+        const nameCell = cell(fr, fundLabel(h.isin));
+        nameCell.style.paddingLeft = "22px";
+        if (h.warning) { const w = document.createElement("span"); w.className = "muted"; w.textContent = ` ⚠ ${h.warning}`; nameCell.appendChild(w); }
+        cell(fr, ""); cell(fr, h.isin, "muted");
+        cell(fr, units.format(h.units_now), "num");
+        cell(fr, f?.prices[end] != null ? gbp4.format(f.prices[end]) : "–", "num");
+        cell(fr, gbp2.format(h.value[end]), "num"); cell(fr, gbp2.format(h.paid[end]), "num");
+        const hg = h.value[end] - h.paid[end];
+        cell(fr, signed(hg), "num " + (tone(hg) || ""));
+        cell(fr, h.paid[end] > 0 ? pct.format(hg / h.paid[end]) : "", "num");
+      }
+    }
+  }
+  const foot = t.createTFoot().insertRow();
+  cell(foot, "Total"); cell(foot, ""); cell(foot, ""); cell(foot, ""); cell(foot, "");
+  cell(foot, gbp2.format(totV), "num"); cell(foot, gbp2.format(totP), "num");
+  cell(foot, signed(totV - totP), "num " + (tone(totV - totP) || ""));
+  cell(foot, totP > 0 ? pct.format((totV - totP) / totP) : "", "num");
+  document.getElementById("table-caption").textContent =
+    `Values on ${fmtDate(data.dates[end], true)}, using each fund's latest price. Savings show the latest balance carried forward.`;
+}
+
+function renderAlerts() {
+  const box = document.getElementById("alerts");
+  box.textContent = "";
+  const today = data.today;
+  const soon = new Date(Date.parse(today) + 60 * 864e5).toISOString().slice(0, 10);
+  const due = data.accounts
+    .filter(a => a.kind === "savings" && a.maturity_date && !a.closed_on && a.maturity_date <= soon)
+    .sort((a, b) => a.maturity_date.localeCompare(b.maturity_date));
+  if (due.length) {
+    const past = due.some(a => a.maturity_date < today);
+    const d = document.createElement("div");
+    d.className = "alert" + (past ? " critical" : "");
+    const icon = document.createElement("span"); icon.className = "icon"; icon.textContent = past ? "!" : "⏰";
+    const body = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = "Savings due for renewal";
+    const ul = document.createElement("ul");
+    for (const a of due) {
+      const li = document.createElement("li");
+      li.textContent = `${a.name} (${a.owner}${a.provider ? ", " + a.provider : ""}) ` +
+        (a.maturity_date < today ? `matured on ${fmtDate(a.maturity_date, true)}` : `matures on ${fmtDate(a.maturity_date, true)}`);
+      ul.appendChild(li);
+    }
+    body.append(strong, ul);
+    d.append(icon, body);
+    box.appendChild(d);
+  }
+  const stale = data.funds.filter(f => f.latest_date && (Date.parse(today) - Date.parse(f.latest_date)) / 864e5 > 6);
+  if (stale.length) {
+    const d = document.createElement("div");
+    d.className = "alert";
+    const icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "!";
+    const body = document.createElement("div");
+    body.textContent = `Prices are more than 6 days old for: ${stale.map(f => fundLabel(f.isin)).join(", ")}. ` +
+      "Check the daily price script is running, or press Update prices.";
+    d.append(icon, body);
+    box.appendChild(d);
+  }
+}
+
+function priceStatus() {
+  const latest = data.funds.map(f => f.latest_date).filter(Boolean).sort().pop();
+  document.getElementById("price-status").textContent = latest ? `Prices to ${fmtDate(latest, true)}` : "No prices yet";
+}
+
+async function load() {
+  const res = await fetch("/api/data");
+  data = await res.json();
+  accounts = new Map(data.accounts.map(a => [a.id, a]));
+  funds = new Map(data.funds.map(f => [f.isin, f]));
+  priceStatus();
+  const hasData = data.holdings.length > 0;
+  document.getElementById("empty").classList.toggle("hidden", hasData);
+  document.getElementById("dash").classList.toggle("hidden", !hasData);
+  if (!hasData) return;
+  buildFilters();
+  renderAlerts();
+  render();
+}
+
+document.getElementById("refresh").onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true; b.textContent = "Updating…";
+  try {
+    const res = await fetch("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const out = await res.json();
+    const errs = (out.results || []).filter(r => r.error);
+    if (errs.length) alert("Some prices could not be updated:\n" + errs.map(e => e.error).join("\n"));
+    await load();
+  } finally {
+    b.disabled = false; b.textContent = "Update prices";
+  }
+};
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => data?.holdings.length && render(), 150); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => data?.holdings.length && render());
+
+load();
