@@ -1,9 +1,10 @@
 // Accounts & entries page: one tab per kind of record, each with a form and a list.
 
 import { api, mode } from "./api.js";
+import { TEMPLATES, templateCsv, planImport } from "./importer.js";
 
 const gbp2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2 });
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 let accounts = [];
 let funds = [];
@@ -99,6 +100,12 @@ const TABS = {
   },
 };
 
+TABS.import = {
+  title: "Import CSV",
+  help: "",
+  custom: true,
+};
+
 TABS.backup = {
   title: "Backup",
   help: "",
@@ -137,7 +144,7 @@ function msg(text, cls) {
 function buildForm() {
   const t = TABS[tab];
   document.getElementById("list").closest(".card").classList.toggle("hidden", !!t.custom);
-  if (t.custom) { buildBackup(); return; }
+  if (t.custom) { (tab === "import" ? buildImport : buildBackup)(); return; }
   const hostedFunds = tab === "funds" && runMode === "browser";
   document.getElementById("form-title").textContent = editing ? `Edit: ${t.title.toLowerCase()}` : `Add: ${t.title.toLowerCase()}`;
   document.getElementById("form-help").textContent = hostedFunds ? FUNDS_HOSTED_HELP : t.help;
@@ -277,6 +284,155 @@ function buildList() {
     };
     c.append(edit, del);
   }
+}
+
+function download(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...children);
+  return e;
+}
+
+function buildImport() {
+  document.getElementById("form-title").textContent = "Import from a spreadsheet";
+  document.getElementById("form-help").textContent =
+    "Add many entries at once from a CSV file. Download a template, fill it in (Excel, Numbers or Google Sheets " +
+    "all work: save or download as CSV), then choose the file. You'll see a preview before anything is added. " +
+    "Accounts are matched by name, and a new name creates a new account from that row's owner, platform or bank, " +
+    "and account type. Rows already saved are skipped, so importing the same file twice is safe.";
+  const form = document.getElementById("form");
+  form.textContent = "";
+  form.classList.remove("hidden");
+  form.onsubmit = ev => ev.preventDefault();
+  msg("");
+
+  const kindSel = el("select", { name: "import_kind" },
+    el("option", { value: "transactions", textContent: "Fund transactions" }),
+    el("option", { value: "savings", textContent: "Savings entries" }));
+  const tpl = el("button", { type: "button", className: "btn", textContent: "Download template" });
+  const pick = el("input", { type: "file", accept: ".csv,text/csv", className: "hidden" });
+  const choose = el("button", { type: "button", className: "btn primary", textContent: "Choose CSV file…" });
+  form.append(
+    el("label", {}, "What's in the file", kindSel),
+    el("div", { className: "buttons" }, tpl, choose, pick),
+  );
+  const preview = el("div", { className: "import-preview" });
+  form.appendChild(preview);
+
+  tpl.onclick = () => download(TEMPLATES[kindSel.value].file, templateCsv(kindSel.value), "text/csv");
+  choose.onclick = () => pick.click();
+  kindSel.onchange = () => { preview.textContent = ""; msg(""); };
+
+  pick.onchange = async () => {
+    const file = pick.files[0];
+    pick.value = "";
+    if (!file) return;
+    preview.textContent = "";
+    msg("Checking the file…");
+    const kind = kindSel.value;
+    try {
+      const [acc, fl, existingRows] = await Promise.all([
+        api("GET", "accounts"), api("GET", "funds"), api("GET", kind),
+      ]);
+      const plan = planImport(kind, await file.text(), {
+        accounts: acc, funds: fl,
+        transactions: kind === "transactions" ? existingRows : [],
+        savings: kind === "savings" ? existingRows : [],
+      });
+      if (plan.error) { msg(plan.error, "error"); return; }
+      // In the hosted version prices come only from FUND_ISINS, so unknown funds can't be added here.
+      if (runMode === "browser" && plan.missingFunds.length) {
+        const missing = new Set(plan.missingFunds);
+        const blocked = plan.rows.filter(r => missing.has(r.isin));
+        plan.rows = plan.rows.filter(r => !missing.has(r.isin));
+        if (blocked.length) plan.problems.push({ line: "–", message:
+          `${blocked.length} row(s) use funds that aren't in the price list: ${plan.missingFunds.join(", ")}. ` +
+          "Add them to the FUND_ISINS setting, run the Publish dashboard workflow, then import again." });
+      }
+      showPlan(kind, plan, preview);
+      msg("");
+    } catch (e) {
+      msg(e.message, "error");
+    }
+  };
+}
+
+function showPlan(kind, plan, preview) {
+  preview.textContent = "";
+  const usedNew = plan.newAccounts.filter(a => plan.rows.some(r => r.accountKey === a.name.toLowerCase()));
+  const fundsToAdd = runMode === "server" ? plan.missingFunds.filter(i => plan.rows.some(r => r.isin === i)) : [];
+  const plural = n => `${n} ${kind === "transactions"
+    ? (n === 1 ? "transaction" : "transactions")
+    : (n === 1 ? "savings entry" : "savings entries")}`;
+
+  const list = el("ul");
+  list.append(el("li", { textContent: `${plural(plan.rows.length)} ready to add` }));
+  if (usedNew.length) list.append(el("li", { textContent:
+    `${usedNew.length} new account${usedNew.length === 1 ? "" : "s"}: ` +
+    usedNew.map(a => `${a.name} (${a.owner}, ${a.account_type}${a.provider ? ", " + a.provider : ""})`).join("; ") }));
+  if (fundsToAdd.length) list.append(el("li", { textContent:
+    `${fundsToAdd.length} new fund${fundsToAdd.length === 1 ? "" : "s"}, with price history downloaded: ${fundsToAdd.join(", ")}` }));
+  if (plan.duplicates) list.append(el("li", { textContent: `${plan.duplicates} row${plan.duplicates === 1 ? "" : "s"} skipped: already saved, or repeated in the file` }));
+  if (plan.problems.length) list.append(el("li", { textContent: `${plan.problems.length} row${plan.problems.length === 1 ? "" : "s"} with problems, listed below, which won't be added` }));
+  preview.append(el("h3", { textContent: "Preview" }), list);
+
+  if (plan.problems.length) {
+    const t = el("table", { className: "data" });
+    const h = t.createTHead().insertRow();
+    h.append(el("th", { textContent: "Row" }), el("th", { textContent: "Problem" }));
+    const b = t.createTBody();
+    for (const p of plan.problems.slice(0, 200)) {
+      const r = b.insertRow();
+      r.insertCell().textContent = p.line;
+      r.insertCell().textContent = p.message;
+    }
+    preview.append(el("div", { className: "table-wrap" }, t));
+  }
+
+  if (!plan.rows.length) return;
+  const go = el("button", { type: "button", className: "btn primary", textContent: `Add ${plural(plan.rows.length)}` });
+  const cancel = el("button", { type: "button", className: "btn", textContent: "Cancel" });
+  cancel.onclick = () => { preview.textContent = ""; msg(""); };
+  preview.append(el("div", { className: "buttons" }, go, cancel));
+
+  go.onclick = async () => {
+    go.disabled = cancel.disabled = true;
+    let done = 0;
+    try {
+      for (const isin of fundsToAdd) {
+        msg(`Adding fund ${isin} and downloading its prices…`);
+        await api("POST", "funds", { isin });
+      }
+      const ids = new Map();
+      for (const a of usedNew) {
+        msg(`Creating account ${a.name}…`);
+        const { isNew, ...body } = a;
+        ids.set(a.name.toLowerCase(), (await api("POST", "accounts", body)).id);
+      }
+      for (const r of plan.rows) {
+        const { accountKey, ...body } = r;
+        body.account_id = r.account_id ?? ids.get(accountKey);
+        await api("POST", kind, body);
+        if (++done % 25 === 0) msg(`Added ${done} of ${plan.rows.length}…`);
+      }
+      preview.textContent = "";
+      msg(`Done: added ${plural(done)}${usedNew.length ? ` and ${usedNew.length} account${usedNew.length === 1 ? "" : "s"}` : ""}. ` +
+        "Open the Dashboard to see them.", "ok");
+    } catch (e) {
+      msg(`Stopped after ${done} of ${plan.rows.length}: ${e.message}. ` +
+        "Fix the file and import it again: rows already added will be skipped.", "error");
+      go.disabled = cancel.disabled = false;
+    }
+  };
 }
 
 function buildBackup() {

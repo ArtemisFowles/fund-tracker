@@ -48,6 +48,35 @@ type them into (its local storage) and are never sent anywhere. So:
 To move from the local version: on your computer open *Backup* → *Download
 backup*, then on the hosted site choose *Restore from a backup file*.
 
+## Importing from a spreadsheet
+
+*Accounts & entries → Import CSV* adds many fund transactions or savings
+entries at once, in both versions.
+
+1. Choose what's in the file and click **Download template**.
+2. Fill it in with Excel, Numbers or Google Sheets, one row per entry, and
+   save or download it as CSV.
+3. Click **Choose CSV file**. A preview lists what will be added, any new
+   accounts, and any rows with problems (with the row number and reason).
+   Nothing is saved until you click **Add**.
+
+Fund transactions columns: `date, account, owner, platform, account_type,
+isin, action, units, amount_gbp, notes`. Savings columns: `date, account,
+owner, bank, account_type, entry, amount_gbp, interest_rate, maturity_date,
+notes`.
+
+* Accounts are matched by name. A name that doesn't exist yet becomes a new
+  account, so give its owner and account type on at least its first row.
+* Dates can be `2024-04-08`, `08/04/2024` (day first) or `8 Apr 2024`.
+  Amounts can include `£` and commas. `action` is buy or sell. `entry` is
+  balance, deposit or withdrawal.
+* `amount_gbp` is optional for fund transactions: leave it blank to use units
+  × that day's price.
+* Rows that match an entry already saved are skipped, so importing the same
+  file again, or a longer version of it later, adds only the new rows.
+* Hosted version: each fund must already be in `FUND_ISINS`. Locally, new
+  ISINs are added and their prices downloaded during the import.
+
 ## On your computer
 
 ```bash
