@@ -1,7 +1,7 @@
 // Accounts & entries page: one tab per kind of record, each with a form and a list.
 
 import { api, mode } from "./api.js";
-import { TEMPLATES, templateCsv, planImport } from "./importer.js";
+import { TEMPLATES, templateCsv, planImport, readFileText, isHLExport, parseHL, accountTypeFromHL } from "./importer.js";
 
 const gbp2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2 });
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -308,7 +308,8 @@ function buildImport() {
     "Add many entries at once from a CSV file. Download a template, fill it in (Excel, Numbers or Google Sheets " +
     "all work: save or download as CSV), then choose the file. You'll see a preview before anything is added. " +
     "Accounts are matched by name, and a new name creates a new account from that row's owner, platform or bank, " +
-    "and account type. Rows already saved are skipped, so importing the same file twice is safe.";
+    "and account type. Rows already saved are skipped, so importing the same file twice is safe. " +
+    "You can also choose Hargreaves Lansdown \u201cSecurity movements\u201d downloads directly, several at once.";
   const form = document.getElementById("form");
   form.textContent = "";
   form.classList.remove("hidden");
@@ -319,7 +320,7 @@ function buildImport() {
     el("option", { value: "transactions", textContent: "Fund transactions" }),
     el("option", { value: "savings", textContent: "Savings entries" }));
   const tpl = el("button", { type: "button", className: "btn", textContent: "Download template" });
-  const pick = el("input", { type: "file", accept: ".csv,text/csv", className: "hidden" });
+  const pick = el("input", { type: "file", accept: ".csv,text/csv", multiple: true, className: "hidden" });
   const choose = el("button", { type: "button", className: "btn primary", textContent: "Choose CSV file…" });
   form.append(
     el("label", {}, "What's in the file", kindSel),
@@ -333,17 +334,26 @@ function buildImport() {
   kindSel.onchange = () => { preview.textContent = ""; msg(""); };
 
   pick.onchange = async () => {
-    const file = pick.files[0];
+    const files = [...pick.files];
     pick.value = "";
-    if (!file) return;
+    if (!files.length) return;
     preview.textContent = "";
     msg("Checking the file…");
-    const kind = kindSel.value;
     try {
+      const texts = await Promise.all(files.map(readFileText));
+      if (texts.some(isHLExport)) {
+        if (!texts.every(isHLExport)) { msg("Choose either Hargreaves Lansdown exports or a filled-in template, not both at once.", "error"); return; }
+        const [acc, fl, tx] = await Promise.all([api("GET", "accounts"), api("GET", "funds"), api("GET", "transactions")]);
+        await showHLPlan(files.map((f, i) => ({ file: f.name, ...parseHL(texts[i], f.name) })), preview, acc, fl, tx);
+        msg("");
+        return;
+      }
+      if (files.length > 1) { msg("Choose one filled-in template at a time (several files work for Hargreaves Lansdown exports).", "error"); return; }
+      const kind = kindSel.value;
       const [acc, fl, existingRows] = await Promise.all([
         api("GET", "accounts"), api("GET", "funds"), api("GET", kind),
       ]);
-      const plan = planImport(kind, await file.text(), {
+      const plan = planImport(kind, texts[0], {
         accounts: acc, funds: fl,
         transactions: kind === "transactions" ? existingRows : [],
         savings: kind === "savings" ? existingRows : [],
@@ -362,6 +372,184 @@ function buildImport() {
       msg("");
     } catch (e) {
       msg(e.message, "error");
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Hargreaves Lansdown exports: pick the account and fund for each, then add.
+// ---------------------------------------------------------------------------
+// Remember which of your accounts each HL account was matched to, keyed by a
+// one-way hash of the HL client number and account name (never the number).
+const HL_MAP_KEY = "fund-tracker-hl-accounts-v1";
+async function hlKey(clientKey, label) {
+  const bytes = new TextEncoder().encode(`fund-tracker|${clientKey}|${label.toLowerCase()}`);
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(hash)].slice(0, 12).map(b => b.toString(16).padStart(2, "0")).join("");
+  } catch { return null; }
+}
+function hlMap() { try { return JSON.parse(localStorage.getItem(HL_MAP_KEY)) || {}; } catch { return {}; } }
+function hlRemember(key, id) {
+  if (!key) return;
+  try { const m = hlMap(); m[key] = id; localStorage.setItem(HL_MAP_KEY, JSON.stringify(m)); } catch { /* not remembered */ }
+}
+
+async function showHLPlan(parsed, preview, acc, fl, existingTx) {
+  preview.textContent = "";
+  const invest = acc.filter(a => a.kind === "invest");
+  const owners = [...new Set(acc.map(a => a.owner))].sort();
+  const clients = new Set(parsed.map(p => p.clientKey));
+  const groups = new Map();
+  for (const p of parsed) {
+    const key = `${p.accountLabel}|${p.clientKey}`;
+    if (!groups.has(key)) groups.set(key, {
+      label: p.accountLabel || "Hargreaves Lansdown account", clientKey: p.clientKey, files: [],
+      memoKey: await hlKey(p.clientKey, p.accountLabel || ""),
+    });
+    groups.get(key).files.push(p);
+  }
+
+  preview.append(el("h3", { textContent: `Hargreaves Lansdown export${parsed.length === 1 ? "" : "s"}: ${parsed.length} fund${parsed.length === 1 ? "" : "s"}` }));
+
+  // Accounts
+  const ownerList = el("datalist", { id: "hl-owners" }, ...owners.map(o => el("option", { value: o })));
+  preview.append(ownerList, el("p", { className: "muted", textContent:
+    "Which of your accounts is each one? Choose an existing account, or create it (owner needed)." }));
+  const accTable = el("table", { className: "data" });
+  const ah = accTable.createTHead().insertRow();
+  for (const t of ["In the file", "Your account", "Name", "Owner", "Type"]) ah.append(el("th", { textContent: t }));
+  const ab = accTable.createTBody();
+  for (const g of groups.values()) {
+    const r = ab.insertRow();
+    r.insertCell().textContent = g.label + (clients.size > 1 && g.clientKey ? ` (client no. ending ${g.clientKey.slice(-3)})` : "");
+    const sel = el("select", {}, el("option", { value: "new", textContent: "Create a new account" }),
+      ...invest.map(a => el("option", { value: String(a.id), textContent: `${a.name} (${a.owner})` })));
+    const remembered = invest.find(a => a.id === hlMap()[g.memoKey]);
+    const match = remembered || (clients.size === 1 && invest.find(a => a.name.toLowerCase() === g.label.toLowerCase()));
+    if (match) sel.value = String(match.id);
+    const name = el("input", { value: g.label });
+    name.oninput = () => { name.dataset.edited = "1"; };
+    const owner = el("input", { placeholder: "e.g. Alex" });
+    // With two people's exports, suggest names that tell their accounts apart.
+    owner.oninput = () => {
+      if (clients.size > 1 && !name.dataset.edited) name.value = owner.value.trim() ? `${owner.value.trim()}'s ${g.label}` : g.label;
+    };
+    owner.setAttribute("list", "hl-owners");
+    const type = el("input", { value: accountTypeFromHL(g.label) });
+    r.insertCell().append(sel);
+    r.insertCell().append(name); r.insertCell().append(owner); r.insertCell().append(type);
+    const sync = () => [name, owner, type].forEach(i => { i.disabled = sel.value !== "new"; });
+    sel.onchange = sync; sync();
+    Object.assign(g, { sel, name, owner, type });
+  }
+  preview.append(el("div", { className: "table-wrap" }, accTable));
+
+  // Funds
+  const fundTable = el("table", { className: "data" });
+  const fh = fundTable.createTHead().insertRow();
+  for (const t of ["Fund in the file", "Account", "Fund", "Buys", "Sells", "Skipped"]) fh.append(el("th", { textContent: t }));
+  const fb = fundTable.createTBody();
+  const problems = [];
+  for (const p of parsed) {
+    const r = fb.insertRow();
+    r.insertCell().textContent = p.fundName || p.file;
+    r.insertCell().textContent = p.accountLabel;
+    const sel = el("select", {}, el("option", { value: "", textContent: "Choose the fund…" }),
+      ...fl.map(f => el("option", { value: f.isin, textContent: `${f.label || f.name} · ${f.isin}` })));
+    if (p.isin && fl.some(f => f.isin === p.isin)) sel.value = p.isin;
+    else if (p.isin && runMode === "server") {
+      sel.append(el("option", { value: `add:${p.isin}`, textContent: `Add ${p.isin} (from the file name) and download its prices` }));
+      sel.value = `add:${p.isin}`;
+    } else if (p.isin) {
+      problems.push({ file: p.fundName, line: "–", message:
+        `This looks like ${p.isin}, which isn't in the price list. Add it to the FUND_ISINS setting, run the Publish dashboard workflow, then import again.` });
+    }
+    r.insertCell().append(sel);
+    r.insertCell().textContent = p.rows.filter(x => x.action === "buy").length;
+    r.insertCell().textContent = p.rows.filter(x => x.action === "sell").length;
+    r.insertCell().textContent = p.skipped.length || "";
+    p.fundSel = sel;
+    for (const q of p.problems) problems.push({ file: p.fundName, ...q });
+  }
+  preview.append(el("div", { className: "table-wrap" }, fundTable));
+  const skippedTotal = parsed.reduce((n, p) => n + p.skipped.length, 0);
+  if (skippedTotal) preview.append(el("p", { className: "muted", textContent:
+    `${skippedTotal} entr${skippedTotal === 1 ? "y" : "ies"} such as corporate actions (Corp.A) don't change how many units you hold, so they're left out.` }));
+  if (problems.length) {
+    const t = el("table", { className: "data" });
+    const h = t.createTHead().insertRow();
+    for (const x of ["Fund", "Row", "Problem"]) h.append(el("th", { textContent: x }));
+    const b = t.createTBody();
+    for (const q of problems) { const r = b.insertRow(); r.insertCell().textContent = q.file; r.insertCell().textContent = q.line; r.insertCell().textContent = q.message; }
+    preview.append(el("h3", { textContent: "Problems" }), el("div", { className: "table-wrap" }, t));
+  }
+
+  const total = parsed.reduce((n, p) => n + p.rows.length, 0);
+  if (!total) return;
+  const go = el("button", { type: "button", className: "btn primary", textContent: `Add ${total} transaction${total === 1 ? "" : "s"}` });
+  const cancel = el("button", { type: "button", className: "btn", textContent: "Cancel" });
+  cancel.onclick = () => { preview.textContent = ""; msg(""); };
+  preview.append(el("div", { className: "buttons" }, go, cancel));
+
+  go.onclick = async () => {
+    // Check the choices first, so nothing is half added.
+    for (const g of groups.values()) {
+      if (g.sel.value === "new" && (!g.name.value.trim() || !g.owner.value.trim() || !g.type.value.trim())) {
+        msg(`Give "${g.label}" a name, owner and type, or choose an existing account.`, "error"); g.owner.focus(); return;
+      }
+    }
+    const ready = parsed.filter(p => p.rows.length && p.fundSel.value);
+    const unchosen = parsed.filter(p => p.rows.length && !p.fundSel.value);
+    go.disabled = cancel.disabled = true;
+    let added = 0, skipped = 0;
+    try {
+      for (const p of ready) {
+        if (p.fundSel.value.startsWith("add:")) {
+          const isin = p.fundSel.value.slice(4);
+          msg(`Adding ${isin} and downloading its prices…`);
+          await api("POST", "funds", { isin });
+          // Now it's a known fund, so a retry doesn't add it again.
+          p.fundSel.append(el("option", { value: isin, textContent: isin }));
+          p.fundSel.value = isin;
+        }
+      }
+      for (const g of groups.values()) {
+        if (g.sel.value !== "new" || !g.files.some(p => ready.includes(p))) continue;
+        msg(`Creating account ${g.name.value.trim()}…`);
+        const { id } = await api("POST", "accounts", {
+          kind: "invest", name: g.name.value.trim(), owner: g.owner.value.trim(),
+          provider: "Hargreaves Lansdown", account_type: g.type.value.trim(),
+        });
+        g.sel.append(el("option", { value: String(id), textContent: g.name.value.trim() }));
+        g.sel.value = String(id);
+        g.sel.onchange();
+      }
+      for (const g of groups.values()) if (g.sel.value !== "new") hlRemember(g.memoKey, Number(g.sel.value));
+      const existing = await api("GET", "transactions");
+      for (const p of ready) {
+        const g = groups.get(`${p.accountLabel}|${p.clientKey}`);
+        const accountId = Number(g.sel.value), isin = p.fundSel.value;
+        for (const r of p.rows) {
+          const dup = existing.some(t => t.account_id === accountId && t.isin === isin && (
+            (r.ref && (t.notes || "").includes(r.ref)) ||
+            (t.date === r.date && t.action === r.action && Math.abs(t.units - r.units) < 1e-6)));
+          if (dup) { skipped++; continue; }
+          await api("POST", "transactions", {
+            date: r.date, account_id: accountId, isin, action: r.action,
+            units: r.units, amount_gbp: r.amount_gbp, notes: r.notes,
+          });
+          added++;
+        }
+      }
+      preview.textContent = "";
+      msg(`Done: added ${added} transaction${added === 1 ? "" : "s"}` +
+        (skipped ? `, skipped ${skipped} already saved` : "") +
+        (unchosen.length ? `. Not added, as no fund was chosen: ${unchosen.map(p => p.fundName).join(", ")}` : "") +
+        ". Open the Dashboard to see them.", unchosen.length ? "error" : "ok");
+    } catch (e) {
+      msg(`Stopped after adding ${added}: ${e.message}. Import the files again to finish: rows already added are skipped.`, "error");
+      go.disabled = cancel.disabled = false;
     }
   };
 }

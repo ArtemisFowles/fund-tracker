@@ -234,3 +234,107 @@ export function planImport(kind, text, existing) {
 
   return { rows, newAccounts: [...newAccounts.values()], problems, duplicates, missingFunds: [...missingFunds] };
 }
+
+// ---------------------------------------------------------------------------
+// Files: try UTF-8, fall back to Windows-1252 (Excel and HL exports use it)
+// ---------------------------------------------------------------------------
+export async function readFileText(file) {
+  const buf = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder("windows-1252").decode(buf);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hargreaves Lansdown "Security movements" export (one file per fund)
+//
+//   Security movements for:, <fund name> , , ,
+//   Client Name: ... / Client Number: ...
+//   <account name, e.g. HL Fund & Share Account or Stocks & Shares ISA>
+//   DATE, TYPE, REFERENCE, UNIT COST (p), QUANTITY, TOTAL COST (£)
+//   15/12/2025,Corp.A,E 01401754,0.00,0.0000,-109.94,
+//   07/10/2025,Bought,B181368404,417.84,7235.5880,30233.18,
+//
+// The ISIN isn't in the file, but HL ends the file name with the fund's SEDOL,
+// and a UK ISIN is GB00 + SEDOL + a check digit. The client name is never
+// read or kept; the client number is used only to tell apart two people's
+// accounts of the same name, and is only ever kept as a one-way hash.
+// ---------------------------------------------------------------------------
+export function isinCheckDigit(body) {
+  const digits = [...body.toUpperCase()].map(c => parseInt(c, 36)).join("");
+  let total = 0;
+  [...digits].reverse().forEach((d, i) => {
+    const n = Number(d) * (i % 2 === 0 ? 2 : 1);
+    total += Math.floor(n / 10) + (n % 10);
+  });
+  return String((10 - (total % 10)) % 10);
+}
+export function isinFromSedol(sedol) {
+  const body = `GB00${sedol.toUpperCase()}`;
+  return body + isinCheckDigit(body);
+}
+
+export function isHLExport(text) {
+  return /^\s*"?security movements for/i.test(text.replace(/^﻿/, ""));
+}
+
+export function accountTypeFromHL(label) {
+  const l = label.toLowerCase();
+  if (l.includes("lifetime")) return "Lifetime ISA";
+  if (l.includes("junior")) return "Junior ISA";
+  if (l.includes("isa")) return "ISA";
+  if (l.includes("sipp")) return "SIPP";
+  if (l.includes("fund & share") || l.includes("fund and share")) return "General account";
+  return label;
+}
+
+export function parseHL(text, filename = "") {
+  const table = parseCsv(text).map(r => r.map(c => c.trim()));
+  const out = { fundName: "", sedol: null, isin: null, accountLabel: "", clientKey: "", rows: [], skipped: [], problems: [] };
+  out.fundName = (table[0] || []).slice(1).filter(Boolean).join(", ");
+  const sedol = filename.match(/-([a-z0-9]{7})(?:\s*\(\d+\))?\.csv$/i);
+  if (sedol) { out.sedol = sedol[1].toUpperCase(); out.isin = isinFromSedol(out.sedol); }
+
+  let headerAt = -1;
+  table.forEach((r, i) => {
+    const first = r[0] || "";
+    if (/^client number/i.test(first)) out.clientKey = first.replace(/\D/g, "");
+    if (/^date$/i.test(first) && /type/i.test(r[1] || "")) headerAt = i;
+  });
+  if (headerAt < 0) { out.problems.push({ line: "–", message: "couldn't find the DATE, TYPE, … header row" }); return out; }
+  // The account name is the last non-client line before the header.
+  for (let i = headerAt - 1; i > 0; i--) {
+    const first = table[i][0] || "";
+    if (first && !/^client|^security movements/i.test(first)) { out.accountLabel = first; break; }
+  }
+  const h = table[headerAt].map(c => c.toLowerCase());
+  const col = re => h.findIndex(c => re.test(c));
+  const ci = { date: col(/^date/), type: col(/^type/), ref: col(/^ref/), qty: col(/^quantity|^qty/), total: col(/^total/) };
+  if (ci.qty < 0 || ci.total < 0) { out.problems.push({ line: headerAt + 1, message: "the header has no QUANTITY or TOTAL COST column" }); return out; }
+
+  for (let i = headerAt + 1; i < table.length; i++) {
+    const r = table[i], line = i + 1;
+    const type = r[ci.type] || "", ref = r[ci.ref] || "";
+    const date = readDate(r[ci.date]);
+    const qty = readNumber(r[ci.qty]);
+    const total = readNumber(r[ci.total]);
+    if (!date) { out.problems.push({ line, message: `date "${r[ci.date]}" isn't a date` }); continue; }
+    if (qty == null || Number.isNaN(qty) || qty === 0) {
+      out.skipped.push({ line, type, message: `${type || "entry"} on ${date} doesn't change the number of units` });
+      continue;
+    }
+    let action = null;
+    if (/^(bought|buy|purchase)|transfer in|trans(fer)?\.? ?in|re-?reg/i.test(type)) action = "buy";
+    else if (/^(sold|sell|sale)|transfer out|trans(fer)?\.? ?out/i.test(type)) action = "sell";
+    else if (qty < 0) action = "sell";
+    if (!action) { out.problems.push({ line, message: `"${type}" on ${date} changes units by ${qty}; add it by hand on the Fund transactions tab` }); continue; }
+    out.rows.push({
+      date, action, units: Math.abs(qty),
+      amount_gbp: total == null || Number.isNaN(total) ? null : Math.abs(total),
+      ref, notes: `HL ${type}${ref ? " " + ref : ""}`,
+    });
+  }
+  return out;
+}

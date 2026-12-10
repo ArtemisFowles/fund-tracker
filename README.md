@@ -77,6 +77,27 @@ notes`.
 * Hosted version: each fund must already be in `FUND_ISINS`. Locally, new
   ISINs are added and their prices downloaded during the import.
 
+### Hargreaves Lansdown downloads
+
+You can choose HL's own *Security movements* CSV files directly, several at
+once (one per fund, from each fund's page in your account). No template
+needed:
+
+* **Fund:** HL ends each file name with the fund's SEDOL, from which the ISIN
+  is worked out, so the fund is picked for you. Keep the downloaded file names
+  as they are, or choose the fund in the preview.
+* **Account:** for each HL account in the files (for example *Stocks & Shares
+  ISA*), choose one of your accounts or create it. Your choice is remembered
+  for next time. If you import both your own and a partner's files, each
+  person's accounts are kept apart.
+* **Rows:** *Bought* and *Sold* rows become buys and sells, with HL's total
+  cost as the amount. Entries that don't change your units, such as *Corp.A*,
+  are left out. HL's reference is saved in the notes, so downloading a newer
+  file later and importing it adds only the new rows.
+* **Privacy:** the client name in the file is never read. The client number
+  is used only to tell accounts apart, and only a one-way hash of it is
+  remembered, in your browser.
+
 ## On your computer
 
 ```bash
