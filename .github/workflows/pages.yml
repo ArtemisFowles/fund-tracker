@@ -1,0 +1,59 @@
+# Builds the hosted dashboard and publishes it to GitHub Pages.
+#
+# Runs every morning to pick up the previous day's fund prices, whenever main
+# changes, and on demand (Actions tab -> Publish dashboard -> Run workflow).
+#
+# Setup (once):
+#   Settings -> Pages -> Build and deployment -> Source: GitHub Actions
+#   Settings -> Secrets and variables -> Actions -> Variables -> New variable
+#     Name:  FUND_ISINS
+#     Value: ISINs separated by commas, each optionally "=short name", e.g.
+#            GB00BD3RZ582=Global All Cap, GB00B3X7QG63
+#
+# Only fund prices are published. Accounts and entries stay in your browser.
+
+name: Publish dashboard
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # 06:17 UTC daily
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run tests
+        run: python -m unittest discover -s tests
+      - name: Fetch prices and build site
+        env:
+          FUND_ISINS: ${{ vars.FUND_ISINS }}
+        run: python publish_site.py --out _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

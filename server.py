@@ -263,8 +263,12 @@ class Handler(BaseHTTPRequestHandler):
         conn = self.app.conn
         name = parts[0]
 
+        if name == "mode" and method == "GET":
+            self.send_json({"mode": "server"})
+            return
+
         if name == "data" and method == "GET":
-            self.send_json(holdings.build(conn))
+            self.send_json({**holdings.build(conn), "mode": "server"})
             return
 
         if name == "funds":
@@ -335,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body()
             new_isin = (_text(body, "isin") or "").upper()
             if not fetch_prices.ISIN_RE.match(new_isin):
-                raise BadRequest("that doesn't look like an ISIN (e.g. GB00B0CNH056)")
+                raise BadRequest("that doesn't look like an ISIN (e.g. GB00BD3RZ582)")
             label = _text(body, "label", required=False)
             added = fetch_prices.update_fund(conn, new_isin, label, date.today())
             self.send_json({"isin": new_isin, "prices_added": added}, HTTPStatus.CREATED)

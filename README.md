@@ -1,16 +1,54 @@
 # Fund tracker
 
-A personal tracker for family funds and savings. All holdings data stays on
-your own computer: the `data/` folder and `funds.csv` are git-ignored.
+A personal tracker for family funds and savings: fund prices by ISIN, units
+bought and sold, savings balances, and charts of value against money paid in.
 
-Two parts, both plain Python with nothing to install:
+It runs two ways, from the same dashboard code:
 
-1. **Daily price script** (`fetch_prices.py`): fetches fund prices every day.
-2. **Dashboard** (`server.py`): a local web page showing your holdings over time.
+| | Hosted (GitHub Pages) | On your computer |
+|---|---|---|
+| Open it | from any browser, phone included | `python server.py` |
+| Fund prices | a daily GitHub Action publishes them with the site | `fetch_prices.py`, on a schedule |
+| Your entries | saved in each browser only, moved with backup files | `data/tracker.db` |
+| Uploaded anywhere? | only fund prices, which are public anyway | nothing |
 
-See [docs/BRIEF.md](docs/BRIEF.md) for the full design.
+See [docs/BRIEF.md](docs/BRIEF.md) for the design.
 
-## Dashboard
+## Hosted on GitHub Pages
+
+Once, in the repository's **Settings**:
+
+1. **Pages** → *Build and deployment* → *Source*: **GitHub Actions**.
+2. **Secrets and variables → Actions → Variables** → *New repository
+   variable*: name `FUND_ISINS`, value your funds' ISINs separated by commas.
+   Each can have a short name after `=`, for example
+   `GB00BD3RZ582=Global All Cap, GB00B3X7QG63`.
+3. **Actions** → *Publish dashboard* → **Run workflow**, or push to `main`.
+
+The site appears at `https://<your-username>.github.io/fund-tracker/`. The
+workflow (`.github/workflows/pages.yml`) runs every morning to add the
+previous day's prices. It fetches about six years of history each time, so
+nothing is stored in the repository. To change your funds, edit `FUND_ISINS`
+and run the workflow again.
+
+**Where your data goes.** The published site holds the code and fund prices
+only. Accounts, transactions and savings entries are saved in the browser you
+type them into (its local storage) and are never sent anywhere. So:
+
+* Each device or browser has its own copy. Use *Accounts & entries →
+  Backup* to download a backup file and restore it on another device.
+* Clearing the browser's site data deletes your entries. The dashboard
+  reminds you if you haven't made a backup for 30 days. On an iPhone, add the
+  page to your Home Screen so Safari doesn't clear its data after a few weeks
+  without a visit.
+* A backup file lists your holdings, so keep it somewhere private.
+* The site address is public, and anyone can see which funds have prices
+  there, though not what you hold.
+
+To move from the local version: on your computer open *Backup* → *Download
+backup*, then on the hosted site choose *Restore from a backup file*.
+
+## On your computer
 
 ```bash
 python server.py
@@ -58,7 +96,7 @@ The address to type into your phone is printed when it starts (for example
 `http://192.168.1.20:8765`). Anyone on your home wifi could open it, as
 there is no login, so only use `--lan` on a network you trust. Windows may ask
 whether to allow Python through the firewall: allow it on *private* networks
-only. Access from outside the house is a separate decision (see the brief).
+only. For access from anywhere, use the hosted version instead.
 
 ## Daily price script
 
@@ -77,13 +115,13 @@ ISIN, converts pence to pounds, and stores it in `data/tracker.db` (SQLite).
 
    ```
    isin,label
-   GB00B0CNH056,L&G Global 100 Index Trust I Acc
+   GB00BD3RZ582,Vanguard Global All Cap Acc
    ```
 
 3. Check an ISIN before adding it (this stores nothing):
 
    ```bash
-   python fetch_prices.py --lookup GB00B0CNH056
+   python fetch_prices.py --lookup GB00BD3RZ582
    ```
 
 4. Run it once by hand:
@@ -127,11 +165,11 @@ morning run picks up the previous working day's price.
 Funds added from the dashboard are updated too, so you don't need to add them
 to `funds.csv` as well.
 
-## Your data
+## Your data (local version)
 
 Everything is in one file, `data/tracker.db` (SQLite). Back it up now and
 then, for example by copying it to a USB stick. It is never uploaded anywhere
-and is ignored by git.
+and is ignored by git, along with `funds.csv`.
 
 | table             | what it holds |
 |-------------------|---------------|
@@ -152,6 +190,8 @@ and is ignored by git.
   logged, or units × price on the day. For savings it's deposits minus
   withdrawals, and an opening balance counts as money in.
 * **Gain** = value − paid in.
+* The hosted version does the same sums in the browser (`web/local-api.js`
+  mirrors `holdings.py`).
 * **Time-weighted growth** (comparison chart) strips out money paid in and
   taken out, so it compares fairly with a fund's own price.
 

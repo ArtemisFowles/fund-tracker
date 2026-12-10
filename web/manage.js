@@ -1,5 +1,7 @@
 // Accounts & entries page: one tab per kind of record, each with a form and a list.
 
+import { api, mode } from "./api.js";
+
 const gbp2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2 });
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -9,28 +11,17 @@ const accName = id => accounts.find(a => a.id === id)?.name ?? `#${id}`;
 const fundName = isin => { const f = funds.find(x => x.isin === isin); return f ? (f.label || f.name) : isin; };
 const distinct = key => [...new Set(accounts.map(a => a[key]).filter(Boolean))].sort();
 
-async function api(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(out.error || `failed (${res.status})`);
-  return out;
-}
-
 // Field types: text, number, date, select (options fn), datalist (suggestions fn)
 const TABS = {
   accounts: {
     title: "Accounts",
     help: "An account is somewhere money is held: an ISA or SIPP holding funds, or a savings account holding cash. " +
       "Use the same owner and account type names across banks so the dashboard can total them.",
-    url: "/api/accounts",
+    url: "accounts",
     key: "id",
     fields: [
       { name: "kind", label: "Holds", type: "select", options: () => [["invest", "Funds (invested)"], ["savings", "Cash (savings)"]] },
-      { name: "name", label: "Account name", type: "text", placeholder: "e.g. Matt's Stocks & Shares ISA" },
+      { name: "name", label: "Account name", type: "text", placeholder: "e.g. Stocks & Shares ISA" },
       { name: "owner", label: "Owner", type: "datalist", suggest: () => distinct("owner") },
       { name: "provider", label: "Bank or platform", type: "datalist", suggest: () => distinct("provider"), required: false },
       { name: "account_type", label: "Account type", type: "datalist",
@@ -51,7 +42,7 @@ const TABS = {
     title: "Fund transactions",
     help: "Log each purchase or sale in units, as shown on your contract note. " +
       "The amount in pounds is optional: leave it blank and the dashboard uses units × that day's price.",
-    url: "/api/transactions",
+    url: "transactions",
     key: "id",
     fields: [
       { name: "date", label: "Date", type: "date", default: today },
@@ -75,7 +66,7 @@ const TABS = {
     help: "A balance update sets the balance on that date, and it carries forward until the next one. " +
       "Deposits and withdrawals record money paid in and taken out, so interest shows up as gain. " +
       "If you only ever log balances, the first balance counts as money paid in.",
-    url: "/api/savings",
+    url: "savings",
     key: "id",
     fields: [
       { name: "date", label: "Date", type: "date", default: today },
@@ -93,12 +84,12 @@ const TABS = {
   },
   funds: {
     title: "Funds",
-    help: "Add a fund by its ISIN (on your Hargreaves Lansdown holdings page or contract note). " +
+    help: "Add a fund by its ISIN (on your platform's holdings page or a contract note). " +
       "The price history downloads straight away, which takes a few seconds; after that the daily script keeps it up to date.",
-    url: "/api/funds",
+    url: "funds",
     key: "isin",
     fields: [
-      { name: "isin", label: "ISIN", type: "text", placeholder: "e.g. GB00B0CNH056", lockOnEdit: true },
+      { name: "isin", label: "ISIN", type: "text", placeholder: "e.g. GB00BD3RZ582", lockOnEdit: true },
       { name: "label", label: "Short name (optional)", type: "text", required: false },
     ],
     columns: [
@@ -108,6 +99,18 @@ const TABS = {
   },
 };
 
+TABS.backup = {
+  title: "Backup",
+  help: "",
+  custom: true,
+};
+
+const FUNDS_HOSTED_HELP =
+  "On the hosted dashboard, the daily GitHub Action fetches prices for the funds listed in the repository's " +
+  "FUND_ISINS setting (Settings → Secrets and variables → Actions → Variables). Add or remove an ISIN there; " +
+  "it appears here after the next run. You can give a fund your own short name with Edit.";
+
+let runMode = "server";
 let tab = location.hash.slice(1) in TABS ? location.hash.slice(1) : "accounts";
 let editing = null;
 let rows = [];
@@ -133,10 +136,19 @@ function msg(text, cls) {
 
 function buildForm() {
   const t = TABS[tab];
+  document.getElementById("list").closest(".card").classList.toggle("hidden", !!t.custom);
+  if (t.custom) { buildBackup(); return; }
+  const hostedFunds = tab === "funds" && runMode === "browser";
   document.getElementById("form-title").textContent = editing ? `Edit: ${t.title.toLowerCase()}` : `Add: ${t.title.toLowerCase()}`;
-  document.getElementById("form-help").textContent = t.help;
+  document.getElementById("form-help").textContent = hostedFunds ? FUNDS_HOSTED_HELP : t.help;
   const form = document.getElementById("form");
   form.textContent = "";
+  if (hostedFunds && !editing) {
+    document.getElementById("form-title").textContent = "Funds";
+    form.classList.add("hidden");
+    msg("");
+    return;
+  }
   const need = t.needs?.();
   if (need && !editing) { msg(need, "error"); form.classList.add("hidden"); return; }
   form.classList.remove("hidden");
@@ -267,14 +279,76 @@ function buildList() {
   }
 }
 
+function buildBackup() {
+  document.getElementById("form-title").textContent = "Backup";
+  const help = document.getElementById("form-help");
+  const form = document.getElementById("form");
+  form.textContent = "";
+  form.classList.remove("hidden");
+  form.onsubmit = ev => ev.preventDefault();
+  msg("");
+  help.textContent = runMode === "browser"
+    ? "Your accounts and entries are saved in this browser only. Nothing is uploaded. Download a backup now and then, " +
+      "and use it to move your entries to another device or browser: open the dashboard there and restore the file."
+    : "Your data is in data/tracker.db on this computer. Copy that file to back it up. " +
+      "You can also download your entries as a backup file, which can be restored into the hosted dashboard.";
+
+  const dl = document.createElement("button");
+  dl.type = "button"; dl.className = "btn primary"; dl.textContent = "Download backup";
+  dl.onclick = async () => {
+    try {
+      let backup;
+      if (runMode === "browser") backup = (await import("./local-api.js")).exportBackup();
+      else {
+        const [acc, tx, sav, fl] = await Promise.all(["accounts", "transactions", "savings", "funds"].map(x => api("GET", x)));
+        backup = { format: "fund-tracker-backup", version: 1, exported_at: new Date().toISOString(),
+          accounts: acc, transactions: tx, savings: sav,
+          fund_labels: Object.fromEntries(fl.filter(f => f.label).map(f => [f.isin, f.label])) };
+      }
+      const blob = new Blob([JSON.stringify(backup, null, 1)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `fund-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      msg("Backup downloaded. Keep it somewhere safe, as it lists your holdings.", "ok");
+    } catch (e) { msg(e.message, "error"); }
+  };
+  const wrap = document.createElement("div");
+  wrap.className = "buttons";
+  wrap.appendChild(dl);
+
+  if (runMode === "browser") {
+    const pick = document.createElement("input");
+    pick.type = "file"; pick.accept = "application/json,.json"; pick.className = "hidden";
+    const restore = document.createElement("button");
+    restore.type = "button"; restore.className = "btn"; restore.textContent = "Restore from a backup file…";
+    restore.onclick = () => pick.click();
+    pick.onchange = async () => {
+      const file = pick.files[0];
+      pick.value = "";
+      if (!file) return;
+      if (!confirm("Replace everything saved in this browser with the backup? This can't be undone.")) return;
+      try {
+        const local = await import("./local-api.js");
+        const counts = local.importBackup(JSON.parse(await file.text()));
+        msg(`Restored ${counts.accounts} accounts, ${counts.transactions} transactions and ${counts.savings} savings entries.`, "ok");
+      } catch (e) { msg(e instanceof SyntaxError ? "That file isn't valid JSON." : e.message, "error"); }
+    };
+    wrap.append(restore, pick);
+  }
+  form.appendChild(wrap);
+}
+
 async function refresh() {
-  [accounts, funds] = await Promise.all([api("GET", "/api/accounts"), api("GET", "/api/funds")]);
+  if (TABS[tab].custom) { buildForm(); return; }
+  [accounts, funds] = await Promise.all([api("GET", "accounts"), api("GET", "funds")]);
   rows = tab === "accounts" ? accounts : tab === "funds" ? funds : await api("GET", TABS[tab].url);
   buildForm();
   buildList();
 }
 
-function show() { buildTabs(); refresh(); }
+async function show() { runMode = await mode(); buildTabs(); refresh(); }
 window.addEventListener("hashchange", () => {
   const h = location.hash.slice(1);
   if (h in TABS && h !== tab) { tab = h; editing = null; show(); }

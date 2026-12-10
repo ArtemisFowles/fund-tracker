@@ -9,14 +9,15 @@
 <body>
 <header class="top">
   <h1>Fund tracker</h1>
-  <nav><a href="/" aria-current="page">Dashboard</a><a href="/manage.html">Accounts &amp; entries</a></nav>
+  <nav><a href="index.html" aria-current="page">Dashboard</a><a href="manage.html">Accounts &amp; entries</a></nav>
   <div class="status"><span id="price-status"></span><button class="btn small" id="refresh">Update prices</button></div>
 </header>
 <main>
   <section id="empty" class="empty-state hidden">
     <h2>Nothing to show yet</h2>
     <p>Add your funds, accounts and transactions, and the charts will appear here.</p>
-    <p><a class="btn primary" href="/manage.html">Set up accounts</a></p>
+    <p><a class="btn primary" href="manage.html">Set up accounts</a></p>
+    <p id="restore-hint" class="hidden">Moving from another device or browser? <a href="manage.html#backup">Restore a backup</a>.</p>
   </section>
 
   <section id="dash" class="hidden">

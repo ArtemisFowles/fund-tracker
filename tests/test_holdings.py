@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import db  # noqa: E402
 import holdings  # noqa: E402
 
-ISIN = "GB00B0CNH056"
+ISIN = "GB00BD3RZ582"
 
 
 def setup():
@@ -20,8 +20,8 @@ def setup():
     # Prices on weekdays only: Fri 5 Jan 2024 = £2, Mon 8 Jan = £3, Tue 9 Jan = £4
     for d, p in [("2024-01-05", 2.0), ("2024-01-08", 3.0), ("2024-01-09", 4.0)]:
         conn.execute("INSERT INTO prices VALUES (?, ?, ?, 'test', 'now')", (ISIN, d, p))
-    conn.execute("INSERT INTO accounts (id, name, owner, account_type, kind) VALUES (1, 'ISA', 'Matt', 'ISA', 'invest')")
-    conn.execute("INSERT INTO accounts (id, name, owner, account_type, kind) VALUES (2, 'Saver', 'Matt', 'Easy access', 'savings')")
+    conn.execute("INSERT INTO accounts (id, name, owner, account_type, kind) VALUES (1, 'ISA', 'Alex', 'ISA', 'invest')")
+    conn.execute("INSERT INTO accounts (id, name, owner, account_type, kind) VALUES (2, 'Saver', 'Alex', 'Easy access', 'savings')")
     return conn
 
 

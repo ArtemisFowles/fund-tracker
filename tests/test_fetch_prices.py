@@ -28,8 +28,8 @@ HISTORY = json.dumps({"data": {}, "html": "".join([
 
 TEARSHEET = (
     '<h1 class="mod-tearsheet-overview__header__name mod-tearsheet-overview__header__name--large">'
-    "Legal &amp; General Global 100 Index Trust I Class Accumulation</h1>"
-    '<div data-mod-config="{&quot;xid&quot;:&quot;74137470&quot;}"></div>'
+    "Example Global Equity Index Fund Accumulation</h1>"
+    '<div data-mod-config="{&quot;xid&quot;:&quot;12345678&quot;}"></div>'
     "<span>Price (GBX)</span>"
 )
 
@@ -44,10 +44,10 @@ class ParseTests(unittest.TestCase):
             fp.parse_history("<html>blocked</html>")
 
     def test_tearsheet(self):
-        info = fp.parse_tearsheet("GB00B0CNH056", TEARSHEET)
-        self.assertEqual(info.xid, "74137470")
+        info = fp.parse_tearsheet("GB00BD3RZ582", TEARSHEET)
+        self.assertEqual(info.xid, "12345678")
         self.assertEqual(info.quote_currency, "GBX")
-        self.assertEqual(info.name, "Legal & General Global 100 Index Trust I Class Accumulation")
+        self.assertEqual(info.name, "Example Global Equity Index Fund Accumulation")
 
     def test_pence_to_pounds(self):
         self.assertAlmostEqual(fp.to_pounds(553.70, "GBX"), 5.537)
@@ -60,18 +60,18 @@ class StoreTests(unittest.TestCase):
     def test_store_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             conn = fp.connect(Path(tmp) / "t.db")
-            fp.upsert_fund(conn, "GB00B0CNH056", "L&G", "name", "1", "GBX")
+            fp.upsert_fund(conn, "GB00BD3RZ582", "Example", "name", "1", "GBX")
             prices = {date(2026, 12, 8): 5.5, date(2026, 12, 9): 5.6}
-            self.assertEqual(fp.store_prices(conn, "GB00B0CNH056", prices, "ft"), 2)
-            self.assertEqual(fp.store_prices(conn, "GB00B0CNH056", prices, "ft"), 0)
-            self.assertEqual(fp.last_price_date(conn, "GB00B0CNH056"), date(2026, 12, 9))
+            self.assertEqual(fp.store_prices(conn, "GB00BD3RZ582", prices, "ft"), 2)
+            self.assertEqual(fp.store_prices(conn, "GB00BD3RZ582", prices, "ft"), 0)
+            self.assertEqual(fp.last_price_date(conn, "GB00BD3RZ582"), date(2026, 12, 9))
             conn.close()
 
     def test_funds_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "funds.csv"
-            p.write_text("isin,label\nGB00B0CNH056,L&G\nnot-an-isin,x\n\n", encoding="utf-8")
-            self.assertEqual(fp.read_funds_file(p), [("GB00B0CNH056", "L&G")])
+            p.write_text("isin,label\nGB00BD3RZ582,Example\nnot-an-isin,x\n\n", encoding="utf-8")
+            self.assertEqual(fp.read_funds_file(p), [("GB00BD3RZ582", "Example")])
 
 
 if __name__ == "__main__":

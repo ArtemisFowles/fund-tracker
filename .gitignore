@@ -7,3 +7,4 @@ funds.csv
 __pycache__/
 *.pyc
 .venv/
+_site/

@@ -14,8 +14,8 @@ Standard library only: runs on any Python 3.9+ with nothing to install.
 
 Usage:
     python fetch_prices.py                 # update every fund in funds.csv
-    python fetch_prices.py --isin GB00B0CNH056   # update just one fund
-    python fetch_prices.py --lookup GB00B0CNH056 # show what FT knows, store nothing
+    python fetch_prices.py --isin GB00BD3RZ582   # update just one fund
+    python fetch_prices.py --lookup GB00BD3RZ582 # show what FT knows, store nothing
     python fetch_prices.py --status        # show what is stored
 """
 

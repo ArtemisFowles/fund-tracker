@@ -1,4 +1,5 @@
 import { renderTimeChart, fmtDate } from "./charts.js";
+import { api } from "./api.js";
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -475,6 +476,21 @@ function renderAlerts() {
     d.append(icon, body);
     box.appendChild(d);
   }
+  if (data.mode === "browser" && data.entry_count) {
+    const days = data.last_backup_at ? (Date.now() - Date.parse(data.last_backup_at)) / 864e5 : Infinity;
+    if (days > 30) {
+      const d = document.createElement("div");
+      d.className = "alert";
+      const icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "!";
+      const body = document.createElement("div");
+      const a = document.createElement("a"); a.href = "manage.html#backup"; a.textContent = "Download a backup";
+      body.append(
+        (data.last_backup_at ? `Your last backup was ${Math.floor(days)} days ago. ` : "You haven't made a backup yet. ") +
+        "Your entries are saved in this browser only, so clearing its data would lose them. ", a, ".");
+      d.append(icon, body);
+      box.appendChild(d);
+    }
+  }
   const stale = data.funds.filter(f => f.latest_date && (Date.parse(today) - Date.parse(f.latest_date)) / 864e5 > 6);
   if (stale.length) {
     const d = document.createElement("div");
@@ -494,12 +510,13 @@ function priceStatus() {
 }
 
 async function load() {
-  const res = await fetch("/api/data");
-  data = await res.json();
+  data = await api("GET", "data");
+  document.getElementById("refresh").textContent = data.mode === "browser" ? "Reload prices" : "Update prices";
   accounts = new Map(data.accounts.map(a => [a.id, a]));
   funds = new Map(data.funds.map(f => [f.isin, f]));
   priceStatus();
   const hasData = data.holdings.length > 0;
+  document.getElementById("restore-hint").classList.toggle("hidden", data.mode !== "browser");
   document.getElementById("empty").classList.toggle("hidden", hasData);
   document.getElementById("dash").classList.toggle("hidden", !hasData);
   if (!hasData) return;
@@ -512,13 +529,12 @@ document.getElementById("refresh").onclick = async ev => {
   const b = ev.currentTarget;
   b.disabled = true; b.textContent = "Updating…";
   try {
-    const res = await fetch("/api/refresh", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-    const out = await res.json();
+    const out = await api("POST", "refresh", {});
     const errs = (out.results || []).filter(r => r.error);
     if (errs.length) alert("Some prices could not be updated:\n" + errs.map(e => e.error).join("\n"));
     await load();
   } finally {
-    b.disabled = false; b.textContent = "Update prices";
+    b.disabled = false; b.textContent = data?.mode === "browser" ? "Reload prices" : "Update prices";
   }
 };
 

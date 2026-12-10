@@ -36,8 +36,8 @@ CREATE TABLE IF NOT EXISTS prices (
 CREATE TABLE IF NOT EXISTS accounts (
     id              INTEGER PRIMARY KEY,
     name            TEXT NOT NULL,
-    owner           TEXT NOT NULL,      -- e.g. Matt
-    provider        TEXT,               -- bank or platform, e.g. Hargreaves Lansdown
+    owner           TEXT NOT NULL,      -- whose account it is
+    provider        TEXT,               -- bank or investment platform
     account_type    TEXT NOT NULL,      -- e.g. ISA, SIPP, Easy access, Fixed term
     kind            TEXT NOT NULL CHECK (kind IN ('invest', 'savings')),
     interest_rate   REAL,               -- savings only, % a year
