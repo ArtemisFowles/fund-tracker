@@ -1,0 +1,9 @@
+# Personal data stays on this machine only
+data/
+funds.csv
+*.db
+*.log
+
+__pycache__/
+*.pyc
+.venv/
