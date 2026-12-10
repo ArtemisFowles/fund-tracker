@@ -238,8 +238,10 @@ async function build() {
     holdings.push({ id: `s${accountId}`, account_id: accountId, isin: null, value, paid: paidS, units_now: null, warning: null });
   }
 
+  const published = await prices();
   return {
     mode: "browser",
+    price_problems: Array.isArray(published.problems) ? published.problems : [],
     dates, today,
     accounts: [...s.accounts].sort(sortBy.accounts),
     funds: funds.map(f => ({

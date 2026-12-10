@@ -40,10 +40,16 @@ jobs:
           python-version: "3.12"
       - name: Run tests
         run: python -m unittest discover -s tests
+      - name: Get the last published prices
+        # Used for any fund that can't be fetched today. Missing on the first run.
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"
+          curl -fsSL "https://${owner}.github.io/${repo}/prices.json" -o previous-prices.json \
+            || rm -f previous-prices.json
       - name: Fetch prices and build site
         env:
           FUND_ISINS: ${{ vars.FUND_ISINS }}
-        run: python publish_site.py --out _site
+        run: python publish_site.py --out _site --previous previous-prices.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

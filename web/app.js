@@ -613,6 +613,26 @@ function renderAlerts() {
       box.appendChild(d);
     }
   }
+  if (data.price_problems?.length) {
+    const d = document.createElement("div");
+    d.className = "alert";
+    const icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "!";
+    const body = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = "Some fund prices couldn't be updated";
+    const ul = document.createElement("ul");
+    for (const pr of data.price_problems) {
+      const li = document.createElement("li");
+      li.textContent = pr.message;
+      ul.appendChild(li);
+    }
+    const hint = document.createElement("div");
+    hint.className = "muted";
+    hint.textContent = "Check the ISIN in the repository's FUND_ISINS variable. A fund that FT doesn't list can't get prices.";
+    body.append(strong, ul, hint);
+    d.append(icon, body);
+    box.appendChild(d);
+  }
   const stale = data.funds.filter(f => f.latest_date && (Date.parse(today) - Date.parse(f.latest_date)) / 864e5 > 6);
   if (stale.length) {
     const d = document.createElement("div");

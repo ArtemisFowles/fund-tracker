@@ -76,24 +76,54 @@ def stamp_assets(out: Path, version: str | None = None) -> str:
     return version
 
 
-def build(funds, out: Path, today: date) -> int:
-    failures = 0
+def load_previous(path: Path | None) -> dict:
+    """Funds from the last published prices.json, keyed by ISIN (empty if none)."""
+    if not path or not path.exists():
+        return {}
+    try:
+        return {f["isin"]: f for f in json.loads(path.read_text(encoding="utf-8")).get("funds", [])}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        log.warning("couldn't read the previous prices file %s; ignoring it", path)
+        return {}
+
+
+def annotate(level: str, message: str) -> None:
+    """Show a message on the workflow run's summary page when running in GitHub Actions."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::{level} title=Fund prices::{message}")
+
+
+def build(funds, out: Path, today: date, previous: dict | None = None) -> dict:
+    """Fetch prices and write the site. Returns {"ok": [...], "kept": [...], "missing": [...]}.
+
+    A fund whose fetch fails keeps the prices it had in the last published
+    site, so one problem fund never empties the dashboard.
+    """
+    previous = previous or {}
+    result = {"ok": [], "kept": [], "missing": []}
+    payload = {"generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "funds": [], "problems": []}
     with tempfile.TemporaryDirectory() as tmp:
         conn = fetch_prices.connect(Path(tmp) / "prices.db")
         for isin, label in funds:
             try:
                 fetch_prices.update_fund(conn, isin, label, today)
             except fetch_prices.FetchError as e:
-                failures += 1
-                log.error("%s", e)
-        payload = {
-            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "funds": [],
-        }
-        for isin, label in funds:
-            f = fetch_prices.get_fund(conn, isin)
-            if not f:
+                old = previous.get(isin)
+                if old and old.get("dates"):
+                    old = {**old, "label": label or old.get("label")}
+                    payload["funds"].append(old)
+                    payload["problems"].append({"isin": isin, "message": f"{e}; showing prices up to {old['dates'][-1]}"})
+                    result["kept"].append(isin)
+                    log.warning("%s; kept the previous prices (to %s)", e, old["dates"][-1])
+                    annotate("warning", f"{isin} could not be updated, so its prices stop at {old['dates'][-1]}: {e}")
+                else:
+                    payload["problems"].append({"isin": isin, "message": str(e)})
+                    result["missing"].append(isin)
+                    log.error("%s; left out of the site", e)
+                    annotate("warning", f"{isin} has no prices and is left out of the dashboard: {e}. "
+                                        "Check the ISIN in the FUND_ISINS variable.")
                 continue
+            f = fetch_prices.get_fund(conn, isin)
             rows = conn.execute(
                 "SELECT date, price_gbp FROM prices WHERE isin = ? ORDER BY date", (isin,)
             ).fetchall()
@@ -105,6 +135,7 @@ def build(funds, out: Path, today: date) -> int:
                 "dates": [r[0] for r in rows],
                 "prices": [r[1] for r in rows],
             })
+            result["ok"].append(isin)
         conn.close()
 
     if out.exists():
@@ -113,8 +144,9 @@ def build(funds, out: Path, today: date) -> int:
     stamp_assets(out)
     (out / "prices.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
-    log.info("site written to %s with %d fund(s)", out, len(payload["funds"]))
-    return failures
+    log.info("site written to %s: %d updated, %d kept from last time, %d left out",
+             out, len(result["ok"]), len(result["kept"]), len(result["missing"]))
+    return result
 
 
 def main(argv=None) -> int:
@@ -122,15 +154,18 @@ def main(argv=None) -> int:
     ap.add_argument("--funds", default=os.environ.get("FUND_ISINS", ""),
                     help="ISINs, comma separated (default: $FUND_ISINS)")
     ap.add_argument("--out", type=Path, default=HERE / "_site")
+    ap.add_argument("--previous", type=Path,
+                    help="the last published prices.json, used for any fund that can't be fetched")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
 
     funds = parse_funds(args.funds)
     if not funds:
         log.warning("no funds given: set the FUND_ISINS repository variable")
-    failures = build(funds, args.out, date.today())
-    if failures:
-        log.error("%d fund(s) failed; not publishing", failures)
+    result = build(funds, args.out, date.today(), load_previous(args.previous))
+    if funds and not result["ok"]:
+        # Nothing could be fetched (FT down or blocking): keep yesterday's site.
+        log.error("no fund could be updated; not publishing")
         return 1
     return 0
 
