@@ -21,7 +21,8 @@ const signed = v => (v > 0 ? "+" : v < 0 ? "−" : "") + gbp0.format(Math.abs(v)
 // State
 // ---------------------------------------------------------------------------
 const STORE_KEY = "fund-tracker-view-v1";
-const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch { /* storage blocked or corrupt: use defaults */ }
 const state = {
   range: saved.range || "ALL",
   groupBy: saved.groupBy || "none",
@@ -30,10 +31,12 @@ const state = {
     .map(k => [k, new Set(saved.excluded?.[k] || [])])),
 };
 function persist() {
-  localStorage.setItem(STORE_KEY, JSON.stringify({
-    range: state.range, groupBy: state.groupBy,
-    excluded: Object.fromEntries(Object.entries(state.excluded).map(([k, s]) => [k, [...s]])),
-  }));
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({
+      range: state.range, groupBy: state.groupBy,
+      excluded: Object.fromEntries(Object.entries(state.excluded).map(([k, s]) => [k, [...s]])),
+    }));
+  } catch { /* not remembered this time */ }
 }
 
 const RANGES = [["1M", 1], ["3M", 3], ["6M", 6], ["YTD", 0], ["1Y", 12], ["3Y", 36], ["5Y", 60], ["ALL", null]];
