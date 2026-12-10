@@ -1,6 +1,9 @@
 :root {
   color-scheme: light;
-  --page: #f9f9f9;
+  --page: #dcefec;             /* light teal */
+  --navy: #14274e;
+  --navy-ink: #ffffff;
+  --teal: #0f8a7e;
   --surface-1: #ffffff;
   --surface-2: #f3f3f3;
   --text-primary: #191919;
@@ -21,7 +24,9 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --page: #0b0b0b;
+    --page: #0c1d1d;           /* deep teal */
+    --navy: #14274e;
+    --teal: #3cc2b3;
     --surface-1: #191919;
     --surface-2: #232323;
     --text-primary: #efefef;
@@ -48,15 +53,37 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 header.top {
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-  padding: 12px 20px; background: var(--surface-1); border-bottom: 1px solid var(--border);
+  padding: 12px 20px; background: var(--navy); color: var(--navy-ink);
 }
-header.top h1 { font-size: 17px; margin: 0; font-weight: 650; }
-header.top nav { display: flex; gap: 4px; }
+header.top h1 { font-size: 17px; margin: 0; font-weight: 650; color: #fff; }
+header.top nav { display: flex; gap: 6px; }
+/* Tabs sit on white so they stay easy to read on the navy band. */
 header.top nav a {
-  padding: 6px 10px; border-radius: 6px; text-decoration: none; color: var(--text-secondary);
+  padding: 6px 12px; border-radius: 6px; text-decoration: none;
+  background: #ffffff; color: var(--navy); opacity: .82;
 }
-header.top nav a[aria-current="page"] { background: var(--surface-2); color: var(--text-primary); font-weight: 600; }
-header.top .status { margin-left: auto; color: var(--text-secondary); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+header.top nav a:hover { opacity: 1; }
+header.top nav a[aria-current="page"] { opacity: 1; font-weight: 650; box-shadow: inset 0 -3px 0 var(--teal); }
+header.top nav a:focus-visible, header.top .btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+header.top .status { margin-left: auto; color: rgba(255, 255, 255, .78); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+header.top .btn { background: #ffffff; color: var(--navy); border-color: transparent; }
+header.top .btn:hover { background: #e9eef7; }
+header.top .btn[aria-pressed="true"] { background: var(--teal); color: #ffffff; }
+.subtle-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; margin-right: 6px; vertical-align: 0; }
+.btn[aria-pressed="true"] .subtle-dot { background: currentColor; }
+
+/* ---------- pie ---------- */
+.pie-wrap { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); gap: 24px; align-items: center; }
+.pie { position: relative; aspect-ratio: 1; width: 100%; max-width: 320px; }
+.pie svg { display: block; width: 100%; height: 100%; }
+.pie .centre-value { font-size: 20px; font-weight: 650; fill: var(--text-primary); }
+.pie .centre-label { font-size: 12px; fill: var(--text-secondary); }
+.pie path { cursor: default; transition: opacity .15s; }
+.pie.hovering path:not(.on) { opacity: .45; }
+table.pie-legend td:first-child { width: 18px; }
+table.pie-legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; vertical-align: -1px; }
+table.pie-legend tr.on td { background: var(--surface-2); }
+@media (max-width: 640px) { .pie-wrap { grid-template-columns: minmax(0, 1fr); } .pie { margin: 0 auto; max-width: 260px; } }
 
 main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 48px; }
 
@@ -101,7 +128,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 48px; }
 
 .filters .spacer { flex: 1; }
 .filters label.inline { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
-.filters select { border: 1px solid var(--border); background: var(--surface-1); border-radius: 6px; padding: 5px 8px; }
+.filters select, select.select { border: 1px solid var(--border); background: var(--surface-1); border-radius: 6px; padding: 5px 8px; }
 
 /* ---------- tiles ---------- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }

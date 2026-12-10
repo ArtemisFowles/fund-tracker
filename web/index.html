@@ -10,7 +10,9 @@
 <header class="top">
   <h1>Fund tracker</h1>
   <nav><a href="index.html" aria-current="page">Dashboard</a><a href="manage.html">Accounts &amp; entries</a></nav>
-  <div class="status"><span id="price-status"></span><button class="btn small" id="refresh">Update prices</button></div>
+  <div class="status"><span id="price-status"></span>
+    <button class="btn small" id="subtle" aria-pressed="false" title="Show every amount divided by 100, for when others can see the screen"><span class="subtle-dot" aria-hidden="true"></span>Subtle</button>
+    <button class="btn small" id="refresh">Update prices</button></div>
 </header>
 <main>
   <section id="empty" class="empty-state hidden">
@@ -62,6 +64,29 @@
       <p class="caption" id="compare-caption"></p>
       <div class="legend" id="compare-legend"></div>
       <div class="chart short" id="compare-chart"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="grow">
+          <h2 id="pie-title">Share of holdings by fund</h2>
+          <p class="caption" id="pie-caption"></p>
+        </div>
+        <label class="inline muted">Show by
+          <select id="pie-by" class="select">
+            <option value="fund">Fund</option>
+            <option value="account_type">Account type</option>
+            <option value="owner">Owner</option>
+            <option value="account">Account</option>
+            <option value="provider">Bank or platform</option>
+            <option value="kind">Invested / savings</option>
+          </select>
+        </label>
+      </div>
+      <div class="pie-wrap">
+        <div class="pie" id="pie"></div>
+        <div class="table-wrap"><table class="data pie-legend" id="pie-table"></table></div>
+      </div>
     </div>
 
     <div class="card">

@@ -133,6 +133,12 @@ to stop it.
 * Value over time, with paid in as a dashed line so the gap is your gain.
 * Growth compared with fund prices: each ticked fund's plain price and your
   selection's time-weighted growth, all starting at 100.
+* Share of holdings: a donut chart of the ticked holdings by fund (or by
+  account type, owner, account, bank or invested vs savings), with each
+  slice's value and percentage.
+* **Subtle** (top right): shows every amount of money divided by 100, for
+  when others can see the screen. Percentages and units don't change, nothing
+  stored changes, and the setting is remembered in that browser.
 * A holdings table per account and fund, a warning for savings maturing in the
   next 60 days, and a warning if prices stop updating.
 

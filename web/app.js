@@ -4,12 +4,22 @@ import { api } from "./api.js";
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
-const gbp0 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
-const gbp2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const GBP0 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 });
+const GBP2 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const GBP4 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 4, maximumFractionDigits: 4 });
 const pct = new Intl.NumberFormat("en-GB", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" });
-const gbp4 = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", minimumFractionDigits: 4, maximumFractionDigits: 4 });
+const share = new Intl.NumberFormat("en-GB", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const units = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 4 });
-function gbpCompact(v) {
+
+// Subtle mode shows every amount of money divided by 100, for when other
+// people can see the screen. Percentages, units and dates are unchanged, and
+// nothing stored is altered: only what is displayed.
+const money = v => (state.subtle ? v / 100 : v);
+const gbp0 = { format: v => GBP0.format(money(v)) };
+const gbp2 = { format: v => GBP2.format(money(v)) };
+const gbp4 = { format: v => GBP4.format(money(v)) };
+function gbpCompact(raw) {
+  const v = money(raw);
   const a = Math.abs(v);
   if (a >= 1e6) return `£${+(v / 1e6).toFixed(2)}m`;
   if (a >= 1e4) return `£${Math.round(v / 1e3)}k`;
@@ -27,6 +37,8 @@ try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || "{}") || {}; } catch
 const state = {
   range: saved.range || "ALL",
   groupBy: saved.groupBy || "none",
+  pieBy: saved.pieBy || "fund",
+  subtle: !!saved.subtle,
   // Store what is *unticked*, so new accounts and funds appear ticked.
   excluded: Object.fromEntries(["owner", "account_type", "provider", "account", "fund"]
     .map(k => [k, new Set(saved.excluded?.[k] || [])])),
@@ -34,7 +46,7 @@ const state = {
 function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      range: state.range, groupBy: state.groupBy,
+      range: state.range, groupBy: state.groupBy, pieBy: state.pieBy, subtle: state.subtle,
       excluded: Object.fromEntries(Object.entries(state.excluded).map(([k, s]) => [k, [...s]])),
     }));
   } catch { /* not remembered this time */ }
@@ -190,6 +202,10 @@ function buildFilters() {
     });
     wrap.appendChild(det);
   }
+
+  const pb = document.getElementById("pie-by");
+  pb.value = state.pieBy;
+  pb.onchange = () => { state.pieBy = pb.value; persist(); render(); };
 
   const gb = document.getElementById("group-by");
   gb.value = state.groupBy;
@@ -384,7 +400,113 @@ function render() {
     emptyText: "Tick a fund to compare.",
   });
 
+  renderPie(sel, end);
   renderTable(sel, end);
+}
+
+// ---------------------------------------------------------------------------
+// Share of holdings (donut)
+// ---------------------------------------------------------------------------
+const PIE_TITLES = {
+  fund: "fund", account_type: "account type", owner: "owner", account: "account",
+  provider: "bank or platform", kind: "invested and savings",
+};
+function renderPie(sel, end) {
+  const dim = state.pieBy;
+  const groups = new Map();
+  for (const h of sel) {
+    const v = h.value[end];
+    if (!(v > 0.005)) continue;
+    const c = colourFor(dim, keyOf(h, dim));
+    if (!groups.has(c.key)) groups.set(c.key, { ...c, value: 0 });
+    groups.get(c.key).value += v;
+  }
+  const slices = [...groups.values()].sort((a, b) => (a.key === "__other__") - (b.key === "__other__") || b.value - a.value);
+  const total = slices.reduce((t, s) => t + s.value, 0);
+
+  document.getElementById("pie-title").textContent = `Share of holdings by ${PIE_TITLES[dim]}`;
+  document.getElementById("pie-caption").textContent =
+    `Value on ${fmtDate(data.dates[end], true)} of the holdings ticked in the filters above.` +
+    (dim === "fund" ? " Cash savings show as one slice." : "");
+  const box = document.getElementById("pie");
+  const table = document.getElementById("pie-table");
+  box.textContent = ""; table.textContent = "";
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent?.appendChild(e); return e; };
+  const svg = mk("svg", { viewBox: "0 0 200 200", role: "img", "aria-label": `Share of holdings by ${PIE_TITLES[dim]}` }, box);
+  if (!total) {
+    const t = mk("text", { x: 100, y: 104, "text-anchor": "middle", class: "centre-label" }, svg);
+    t.textContent = "Nothing selected";
+    return;
+  }
+
+  // Donut slices with a 2px gap (a surface-coloured edge) between them.
+  const R = 96, r = 60, cx = 100, cy = 100;
+  const pt = (rad, a) => [cx + rad * Math.sin(a), cy - rad * Math.cos(a)];
+  let a0 = 0;
+  const rows = new Map();
+  const tip = document.createElement("div");
+  tip.className = "tooltip hidden";
+  box.appendChild(tip);
+  for (const s of slices) {
+    const frac = s.value / total;
+    const a1 = a0 + frac * 2 * Math.PI;
+    const mid = (a0 + a1) / 2;
+    let path;
+    if (slices.length === 1) {
+      path = mk("path", { d: `M${cx},${cy - R}A${R},${R} 0 1 1 ${cx - 0.01},${cy - R}Z M${cx},${cy - r}A${r},${r} 0 1 0 ${cx + 0.01},${cy - r}Z`, "fill-rule": "evenodd", fill: s.color }, svg);
+    } else {
+      const large = a1 - a0 > Math.PI ? 1 : 0;
+      const [x0, y0] = pt(R, a0), [x1, y1] = pt(R, a1), [x2, y2] = pt(r, a1), [x3, y3] = pt(r, a0);
+      path = mk("path", {
+        d: `M${x0},${y0}A${R},${R} 0 ${large} 1 ${x1},${y1}L${x2},${y2}A${r},${r} 0 ${large} 0 ${x3},${y3}Z`,
+        fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2, "stroke-linejoin": "round",
+      }, svg);
+    }
+    path.setAttribute("tabindex", "0");
+    const show = ev => {
+      box.classList.add("hovering");
+      path.classList.add("on"); rows.get(s.key)?.classList.add("on");
+      tip.textContent = "";
+      const v = document.createElement("strong"); v.textContent = gbp0.format(s.value);
+      const n = document.createElement("div"); n.className = "muted"; n.textContent = `${s.name} · ${share.format(frac)}`;
+      tip.append(v, n);
+      tip.classList.remove("hidden");
+      const rect = box.getBoundingClientRect();
+      const [mx, my] = ev && ev.clientX != null ? [ev.clientX - rect.left, ev.clientY - rect.top] : pt(R * 0.8, mid).map(c => c * rect.width / 200);
+      tip.style.left = `${Math.min(rect.width - 10, mx + 12)}px`;
+      tip.style.top = `${my + 12}px`;
+    };
+    const hide = () => { box.classList.remove("hovering"); path.classList.remove("on"); rows.get(s.key)?.classList.remove("on"); tip.classList.add("hidden"); };
+    path.addEventListener("pointermove", show);
+    path.addEventListener("pointerleave", hide);
+    path.addEventListener("focus", () => show(null));
+    path.addEventListener("blur", hide);
+    s.path = path;
+    a0 = a1;
+  }
+  const t1 = mk("text", { x: cx, y: cy + 2, "text-anchor": "middle", class: "centre-value" }, svg);
+  t1.textContent = gbp0.format(total);
+  const t2 = mk("text", { x: cx, y: cy + 20, "text-anchor": "middle", class: "centre-label" }, svg);
+  t2.textContent = "total";
+
+  // Legend doubles as the table view: name, value and share for every slice.
+  const head = table.createTHead().insertRow();
+  for (const [h, cls] of [["", ""], [PIE_TITLES[dim].replace(/^./, c => c.toUpperCase()), ""], ["Value", "num"], ["Share", "num"]]) {
+    const th = document.createElement("th"); th.textContent = h; if (cls) th.className = cls; head.appendChild(th);
+  }
+  const body = table.createTBody();
+  for (const s of slices) {
+    const tr = body.insertRow();
+    const sw = document.createElement("span"); sw.className = "sw"; sw.style.background = s.color;
+    tr.insertCell().appendChild(sw);
+    tr.insertCell().textContent = s.name;
+    const v = tr.insertCell(); v.className = "num"; v.textContent = gbp0.format(s.value);
+    const p = tr.insertCell(); p.className = "num"; p.textContent = share.format(s.value / total);
+    tr.addEventListener("pointerenter", () => { box.classList.add("hovering"); s.path.classList.add("on"); tr.classList.add("on"); });
+    tr.addEventListener("pointerleave", () => { box.classList.remove("hovering"); s.path.classList.remove("on"); tr.classList.remove("on"); });
+    rows.set(s.key, tr);
+  }
 }
 
 function renderTable(sel, end) {
@@ -524,6 +646,15 @@ async function load() {
   renderAlerts();
   render();
 }
+
+const subtleBtn = document.getElementById("subtle");
+function syncSubtle() { subtleBtn.setAttribute("aria-pressed", String(state.subtle)); }
+syncSubtle();
+subtleBtn.onclick = () => {
+  state.subtle = !state.subtle;
+  persist(); syncSubtle();
+  if (data?.holdings.length) render();
+};
 
 document.getElementById("refresh").onclick = async ev => {
   const b = ev.currentTarget;
