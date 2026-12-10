@@ -457,13 +457,17 @@ async function showHLPlan(parsed, preview, acc, fl, existingTx) {
     r.insertCell().textContent = p.accountLabel;
     const sel = el("select", {}, el("option", { value: "", textContent: "Choose the fund…" }),
       ...fl.map(f => el("option", { value: f.isin, textContent: `${f.label || f.name} · ${f.isin}` })));
-    if (p.isin && fl.some(f => f.isin === p.isin)) sel.value = p.isin;
-    else if (p.isin && runMode === "server") {
-      sel.append(el("option", { value: `add:${p.isin}`, textContent: `Add ${p.isin} (from the file name) and download its prices` }));
-      sel.value = `add:${p.isin}`;
-    } else if (p.isin) {
+    const cands = p.isinCandidates || [];
+    const known = cands.find(i => fl.some(f => f.isin === i));
+    if (known) sel.value = known;
+    else if (cands.length && runMode === "server") {
+      sel.append(el("option", { value: `add:${cands.join("|")}`,
+        textContent: `Add ${cands.join(" or ")} (from the file name, whichever FT lists) and download its prices` }));
+      sel.value = `add:${cands.join("|")}`;
+    } else if (cands.length) {
       problems.push({ file: p.fundName, line: "–", message:
-        `This looks like ${p.isin}, which isn't in the price list. Add it to the FUND_ISINS setting, run the Publish dashboard workflow, then import again.` });
+        `This fund's ISIN is likely ${cands.join(" (UK fund) or ")} (Irish fund), and neither is in the price list. ` +
+        "Add the right one to the FUND_ISINS setting, run the Publish dashboard workflow, then import again." });
     }
     r.insertCell().append(sel);
     r.insertCell().textContent = p.rows.filter(x => x.action === "buy").length;
@@ -506,9 +510,13 @@ async function showHLPlan(parsed, preview, acc, fl, existingTx) {
     try {
       for (const p of ready) {
         if (p.fundSel.value.startsWith("add:")) {
-          const isin = p.fundSel.value.slice(4);
-          msg(`Adding ${isin} and downloading its prices…`);
-          await api("POST", "funds", { isin });
+          // Try each possible ISIN (UK, then Irish) until FT recognises one.
+          let isin = null;
+          for (const c of p.fundSel.value.slice(4).split("|")) {
+            msg(`Looking up ${c} and downloading its prices…`);
+            try { await api("POST", "funds", { isin: c }); isin = c; break; } catch { /* try the next one */ }
+          }
+          if (!isin) throw new Error(`FT doesn't list ${p.fundSel.value.slice(4).replace("|", " or ")} for ${p.fundName}; choose its fund by hand`);
           // Now it's a known fund, so a retry doesn't add it again.
           p.fundSel.append(el("option", { value: isin, textContent: isin }));
           p.fundSel.value = isin;

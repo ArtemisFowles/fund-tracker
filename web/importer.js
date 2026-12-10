@@ -257,8 +257,9 @@ export async function readFileText(file) {
 //   15/12/2025,Corp.A,E 01401754,0.00,0.0000,-109.94,
 //   07/10/2025,Bought,B181368404,417.84,7235.5880,30233.18,
 //
-// The ISIN isn't in the file, but HL ends the file name with the fund's SEDOL,
-// and a UK ISIN is GB00 + SEDOL + a check digit. The client name is never
+// The ISIN isn't in the file, but HL ends the file name with the fund's SEDOL.
+// A UK fund's ISIN is GB00 + SEDOL + a check digit, and an Irish fund's is
+// IE00 + SEDOL + a check digit, so both are tried. The client name is never
 // read or kept; the client number is used only to tell apart two people's
 // accounts of the same name, and is only ever kept as a one-way hash.
 // ---------------------------------------------------------------------------
@@ -271,10 +272,11 @@ export function isinCheckDigit(body) {
   });
   return String((10 - (total % 10)) % 10);
 }
-export function isinFromSedol(sedol) {
-  const body = `GB00${sedol.toUpperCase()}`;
+export function isinFromSedol(sedol, country = "GB") {
+  const body = `${country}00${sedol.toUpperCase()}`;
   return body + isinCheckDigit(body);
 }
+export const isinsFromSedol = sedol => ["GB", "IE"].map(c => isinFromSedol(sedol, c));
 
 export function isHLExport(text) {
   return /^\s*"?security movements for/i.test(text.replace(/^﻿/, ""));
@@ -292,10 +294,14 @@ export function accountTypeFromHL(label) {
 
 export function parseHL(text, filename = "") {
   const table = parseCsv(text).map(r => r.map(c => c.trim()));
-  const out = { fundName: "", sedol: null, isin: null, accountLabel: "", clientKey: "", rows: [], skipped: [], problems: [] };
+  const out = { fundName: "", sedol: null, isin: null, isinCandidates: [], accountLabel: "", clientKey: "", rows: [], skipped: [], problems: [] };
   out.fundName = (table[0] || []).slice(1).filter(Boolean).join(", ");
   const sedol = filename.match(/-([a-z0-9]{7})(?:\s*\(\d+\))?\.csv$/i);
-  if (sedol) { out.sedol = sedol[1].toUpperCase(); out.isin = isinFromSedol(out.sedol); }
+  if (sedol) {
+    out.sedol = sedol[1].toUpperCase();
+    out.isinCandidates = isinsFromSedol(out.sedol);
+    out.isin = out.isinCandidates[0];
+  }
 
   let headerAt = -1;
   table.forEach((r, i) => {

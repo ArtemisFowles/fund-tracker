@@ -25,6 +25,10 @@ Once, in the repository's **Settings**:
    `GB00BD3RZ582=Global All Cap, GB00B3X7QG63`.
 3. **Actions** → *Publish dashboard* → **Run workflow**, or push to `main`.
 
+Funds registered abroad have their own country prefix, for example IE00… for
+Irish funds. If the dashboard says FT can't find a GB00… ISIN, try the IE00…
+version of the same code.
+
 The site appears at `https://<your-username>.github.io/fund-tracker/`. The
 workflow (`.github/workflows/pages.yml`) runs every morning to add the
 previous day's prices. It fetches about six years of history each time, so
@@ -84,7 +88,8 @@ once (one per fund, from each fund's page in your account). No template
 needed:
 
 * **Fund:** HL ends each file name with the fund's SEDOL, from which the ISIN
-  is worked out, so the fund is picked for you. Keep the downloaded file names
+  is worked out (GB00… for UK funds, IE00… for Irish ones), so the fund is
+  picked for you. Keep the downloaded file names
   as they are, or choose the fund in the preview.
 * **Account:** for each HL account in the files (for example *Stocks & Shares
   ISA*), choose one of your accounts or create it. Your choice is remembered
