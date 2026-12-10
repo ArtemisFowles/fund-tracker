@@ -53,6 +53,29 @@ def parse_funds(spec: str) -> list[tuple[str, str | None]]:
     return funds
 
 
+ASSET_REF = re.compile(r"""(["'])(\./)?([\w-]+\.(?:js|css))\1""")
+
+
+def stamp_assets(out: Path, version: str | None = None) -> str:
+    """Add ?v=<build> to every script and stylesheet reference.
+
+    GitHub Pages lets browsers keep files for 10 minutes, so without this a
+    browser can mix old and new scripts straight after an update.
+    """
+    version = version or (os.environ.get("GITHUB_SHA", "")[:10]
+                          or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"))
+    local = {p.name for p in out.iterdir()}
+
+    def stamp(m):
+        quote, dot, name = m.group(1), m.group(2) or "", m.group(3)
+        return f"{quote}{dot}{name}?v={version}{quote}" if name in local else m.group(0)
+
+    for p in out.iterdir():
+        if p.suffix in (".html", ".js"):
+            p.write_text(ASSET_REF.sub(stamp, p.read_text(encoding="utf-8")), encoding="utf-8")
+    return version
+
+
 def build(funds, out: Path, today: date) -> int:
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,6 +110,7 @@ def build(funds, out: Path, today: date) -> int:
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(WEB, out)
+    stamp_assets(out)
     (out / "prices.json").write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
     log.info("site written to %s with %d fund(s)", out, len(payload["funds"]))
