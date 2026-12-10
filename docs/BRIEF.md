@@ -5,7 +5,7 @@ A personal investment tracker for Matt's family funds. It records daily fund pri
 
 ## Two pieces of code
 1. **Daily price script.** Runs once a day on a schedule (Task Scheduler on Windows, or cron on Mac/Linux). It fetches the latest price for each tracked fund and appends it to the price store. *(Built: `fetch_prices.py`.)*
-2. **Dashboard.** A small web app that reads the price store and the transactions list, calculates holdings, and draws the charts.
+2. **Dashboard.** A small web app that reads the price store and the transactions list, calculates holdings, and draws the charts. *(Built: `server.py` and `web/`.)*
 
 ## Funds and price data
 - Each fund is identified by its ISIN, because every share class has its own code and its own price.
@@ -51,5 +51,5 @@ A personal investment tracker for Matt's family funds. It records daily fund pri
 Keep all holdings data on Matt's own machine. Nothing is uploaded anywhere. The repository holds code only; `data/` and `funds.csv` are git-ignored.
 
 ## Open decisions
-- **Phone access.** If the dashboard runs on his computer, his phone can only reach it on the same home wifi. Options are home-network access only, or hosting it somewhere with a login.
+- **Phone access.** If the dashboard runs on his computer, his phone can only reach it on the same home wifi. Options are home-network access only, or hosting it somewhere with a login. *Home wifi works now with `python server.py --lan`; access from outside the house is still open.*
 - **Exact ISINs.** Matt to confirm for each fund he holds.

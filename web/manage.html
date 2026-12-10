@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounts &amp; entries · Fund tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Fund tracker</h1>
+  <nav><a href="/">Dashboard</a><a href="/manage.html" aria-current="page">Accounts &amp; entries</a></nav>
+</header>
+<main>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <section class="card" id="form-card">
+    <h2 id="form-title"></h2>
+    <p class="caption" id="form-help"></p>
+    <form class="entry" id="form" autocomplete="off"></form>
+    <p class="msg" id="msg" role="status"></p>
+  </section>
+  <section class="card">
+    <div class="table-wrap"><table class="data" id="list"></table></div>
+  </section>
+</main>
+<script type="module" src="manage.js"></script>
+</body>
+</html>
