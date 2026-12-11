@@ -1,5 +1,6 @@
 import { renderTimeChart, fmtDate } from "./charts.js";
 import { api } from "./api.js";
+import { computeCgt, taxYearLabel, isTaxable } from "./cgt.js";
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -60,6 +61,7 @@ const SLOTS = 8;
 
 let data = null;
 let accounts = new Map();
+let transactions = null;
 let funds = new Map();
 
 // ---------------------------------------------------------------------------
@@ -402,6 +404,7 @@ function render() {
 
   renderPie(sel, end);
   renderTable(sel, end);
+  renderCgt();
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +574,123 @@ function renderTable(sel, end) {
     `Values on ${fmtDate(data.dates[end], true)}, using each fund's latest price. Savings show the latest balance carried forward.`;
 }
 
+// ---------------------------------------------------------------------------
+// Capital gains tax estimate (accounts outside ISAs and pensions)
+// ---------------------------------------------------------------------------
+// Incomes are personal, so they're kept in this browser only, apart from the
+// view settings, and never sent anywhere.
+const CGT_KEY = "fund-tracker-cgt-v1";
+let cgtSaved = {};
+try { cgtSaved = JSON.parse(localStorage.getItem(CGT_KEY) || "{}") || {}; } catch { /* defaults */ }
+const incomes = cgtSaved.incomes || {};
+function saveIncomes() { try { localStorage.setItem(CGT_KEY, JSON.stringify({ incomes })); } catch { /* not remembered */ } }
+
+function priceOn(isin, date) {
+  const f = funds.get(isin);
+  if (!f) return null;
+  let lo = 0, hi = data.dates.length - 1, at = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (data.dates[m] <= date) { at = m; lo = m + 1; } else hi = m - 1; }
+  return at < 0 ? null : f.prices[at] ?? null;
+}
+const priceNow = isin => { const f = funds.get(isin); return f?.latest_price ?? f?.prices[f.prices.length - 1] ?? null; };
+
+function renderCgt() {
+  const card = document.getElementById("cgt-card");
+  const taxable = data.accounts.filter(isTaxable);
+  if (!taxable.length || !transactions) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+  const res = computeCgt({ accounts: data.accounts, transactions, priceOn, priceNow, incomes, today: data.today });
+  const people = res.people.filter(p => !state.excluded.owner.has(p.owner));
+  const owners = [...new Set(taxable.map(a => a.owner))].filter(o => !state.excluded.owner.has(o)).sort();
+
+  document.getElementById("cgt-caption").textContent =
+    `Tax year ${taxYearLabel(res.taxYear)} (to 5 April ${res.taxYear + 1}). Accounts included: ` +
+    taxable.filter(a => !state.excluded.owner.has(a.owner)).map(a => `${a.name} (${a.owner})`).join(", ") +
+    ". Follows the Owner filter only, as tax is worked out per person across all their taxable accounts.";
+
+  // Income boxes (hidden in Subtle mode, since a salary is the most personal figure here).
+  const inc = document.getElementById("cgt-incomes");
+  inc.textContent = "";
+  inc.classList.toggle("hidden", state.subtle);
+  for (const o of owners) {
+    const l = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "number"; input.min = "0"; input.step = "100"; input.inputMode = "numeric";
+    input.placeholder = "not set";
+    input.value = Number.isFinite(incomes[o]) ? String(incomes[o]) : "";
+    input.setAttribute("aria-label", `${o}'s yearly income before tax`);
+    input.onchange = () => {
+      const v = input.value.trim() === "" ? NaN : Number(input.value);
+      if (Number.isFinite(v) && v >= 0) incomes[o] = v; else delete incomes[o];
+      saveIncomes(); renderCgt();
+    };
+    l.append(`${o}'s yearly income before tax £`, input);
+    inc.appendChild(l);
+  }
+
+  const cell = (row, text, cls) => { const c = row.insertCell(); c.textContent = text; if (cls) c.className = cls; return c; };
+  const head = (t, cols) => {
+    t.textContent = "";
+    const r = t.createTHead().insertRow();
+    for (const [h, num] of cols) { const th = document.createElement("th"); th.textContent = h; if (num) th.className = "num"; r.appendChild(th); }
+    return t.createTBody();
+  };
+
+  // Summary per person.
+  const t = document.getElementById("cgt-table");
+  const body = head(t, [["Owner", 0], ["Value", 1], ["Cost", 1], ["Gain not yet taken", 1], ["Gains taken this year", 1], ["Allowance left", 1], ["Tax due this year", 1], ["Tax if all sold today", 1], ["Rate", 0]]);
+  for (const p of people) {
+    const r = body.insertRow();
+    cell(r, p.owner);
+    cell(r, gbp0.format(p.value), "num"); cell(r, gbp0.format(p.cost), "num");
+    cell(r, signed(p.unrealised), "num " + (tone(p.unrealised) || ""));
+    cell(r, signed(p.current.net), "num");
+    cell(r, gbp0.format(p.current.allowanceLeft), "num");
+    cell(r, gbp0.format(p.current.tax), "num");
+    cell(r, gbp0.format(p.ifSold.tax), "num strong");
+    cell(r, state.subtle ? p.rateNote.replace(/£[\d,]+/g, "…") : p.rateNote, "muted");
+  }
+  if (!people.length) { const r = body.insertRow(); const c = cell(r, "No taxable holdings for the owners ticked."); c.colSpan = 9; c.className = "muted"; }
+
+  // Per fund.
+  const ft = document.getElementById("cgt-funds");
+  const fb = head(ft, [["Owner", 0], ["Fund", 0], ["Units", 1], ["Average cost", 1], ["Value", 1], ["Gain", 1], ["Sell tax-free up to", 1]]);
+  for (const p of people) {
+    for (const h of p.holdings) {
+      const r = fb.insertRow();
+      cell(r, p.owner); cell(r, fundLabel(h.isin));
+      cell(r, units.format(h.units), "num");
+      cell(r, gbp4.format(h.cost / h.units), "num");
+      cell(r, h.value == null ? "–" : gbp0.format(h.value), "num");
+      cell(r, h.gain == null ? "–" : signed(h.gain), "num " + (tone(h.gain ?? 0) || ""));
+      // How much of this fund could be sold this year before the gain uses up the allowance left.
+      let free = "–";
+      if (h.value != null) {
+        const cap = h.gain <= 0 ? Infinity : p.current.allowanceLeft * h.value / h.gain;
+        free = cap >= h.value ? "all of it" : gbp0.format(cap);
+      }
+      cell(r, free, "num");
+    }
+  }
+  if (!fb.rows.length) { const r = fb.insertRow(); const c = cell(r, "Nothing held in taxable accounts."); c.colSpan = 7; c.className = "muted"; }
+
+  // Past sales.
+  const hist = people.flatMap(p => p.history.map(y => ({ owner: p.owner, ...y })));
+  document.getElementById("cgt-history-wrap").classList.toggle("hidden", !hist.length);
+  const hb = head(document.getElementById("cgt-history"), [["Tax year", 0], ["Owner", 0], ["Gains", 1], ["Losses", 1], ["Allowance", 1], ["Earlier losses used", 1], ["Taxable", 1], ["Tax", 1], ["Losses carried on", 1]]);
+  for (const y of hist.sort((a, b) => b.year - a.year || a.owner.localeCompare(b.owner))) {
+    const r = hb.insertRow();
+    cell(r, taxYearLabel(y.year)); cell(r, y.owner);
+    cell(r, gbp0.format(y.gains), "num"); cell(r, gbp0.format(y.losses), "num");
+    cell(r, gbp0.format(y.aea), "num"); cell(r, gbp0.format(y.lossesUsed), "num");
+    cell(r, gbp0.format(y.taxable), "num"); cell(r, gbp0.format(y.tax), "num"); cell(r, gbp0.format(y.lossesCF), "num");
+  }
+
+  const w = document.getElementById("cgt-warnings");
+  w.textContent = "";
+  for (const msg of res.warnings) { const li = document.createElement("li"); li.textContent = msg; w.appendChild(li); }
+}
+
 function renderAlerts() {
   const box = document.getElementById("alerts");
   box.textContent = "";
@@ -652,7 +772,7 @@ function priceStatus() {
 }
 
 async function load() {
-  data = await api("GET", "data");
+  [data, transactions] = await Promise.all([api("GET", "data"), api("GET", "transactions").catch(() => null)]);
   document.getElementById("refresh").textContent = data.mode === "browser" ? "Reload prices" : "Update prices";
   accounts = new Map(data.accounts.map(a => [a.id, a]));
   funds = new Map(data.funds.map(f => [f.isin, f]));

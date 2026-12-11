@@ -40,6 +40,8 @@ jobs:
           python-version: "3.12"
       - name: Run tests
         run: python -m unittest discover -s tests
+      - name: Test tax calculations
+        run: node --test tests/*.test.mjs
       - name: Get the last published prices
         # Used for any fund that can't be fetched today. Missing on the first run.
         run: |

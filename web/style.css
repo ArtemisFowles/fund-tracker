@@ -236,7 +236,24 @@ form.entry .hint { grid-column: 1 / -1; font-size: 12.5px; color: var(--text-sec
   #holdings-table th:nth-child(-n+5):not(:first-child),
   #holdings-table td:nth-child(-n+5):not(:first-child),
   #holdings-table th:nth-child(9), #holdings-table td:nth-child(9) { display: none; }
+  /* Tax tables: keep the gain, allowance and tax columns. */
+  #cgt-card table.data th { white-space: normal; }
+  #cgt-table :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(7), :nth-child(9)),
+  #cgt-funds :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5)),
+  #cgt-history :is(th, td):is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(6), :nth-child(9)) { display: none; }
   table.data { font-size: 13px; }
   .dropdown .panel { position: fixed; left: 4vw; right: 4vw; top: auto; width: auto; max-width: none; }
   table.data th, table.data td { padding: 6px 5px; }
 }
+
+/* Capital gains tax card */
+.cgt-incomes { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 12px; align-items: center; }
+.cgt-incomes label { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; }
+.cgt-incomes input { width: 9em; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: inherit; font: inherit; }
+.cgt-sub { font-size: 14px; font-weight: 650; margin: 18px 0 2px; }
+.cgt-warnings { margin: 10px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: 13px; }
+.cgt-warnings:empty { display: none; }
+.cgt-how { margin-top: 12px; font-size: 13px; color: var(--text-secondary); }
+.cgt-how summary { cursor: pointer; color: var(--text-primary, inherit); }
+.cgt-how ul { padding-left: 18px; }
+table.data td.strong { font-weight: 650; }

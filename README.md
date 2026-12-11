@@ -256,14 +256,39 @@ and is ignored by git, along with `funds.csv`.
 * **Time-weighted growth** (comparison chart) strips out money paid in and
   taken out, so it compares fairly with a fund's own price.
 
+### Capital gains tax (estimate)
+
+The dashboard estimates UK capital gains tax for fund accounts that aren't
+ISAs, SIPPs or pensions (decided by the account type). The code is in
+`web/cgt.js`.
+
+* Each sale's cost follows HMRC's matching rules: units bought the same day
+  first, then units bought in the next 30 days, then the average cost of all
+  other units of that fund held (the "Section 104 pool"). Pools are per
+  person, across all of their taxable accounts.
+* Each tax year gets that year's annual exempt amount (£3,000 from 2024/25).
+  Losses offset gains in the same year, and leftover losses carry forward,
+  reducing later gains down to the allowance.
+* Rates are 18% within the basic-rate band left after income and 24% above
+  it (10% and 20% before 30 October 2024). Enter each person's yearly income
+  on the dashboard. It's saved in that browser only; with none, 24% is
+  assumed. Subtle mode hides the income boxes.
+* **Tax if all sold today** adds the gain on everything held at today's
+  prices to this tax year's sales.
+* Not included: notional distributions on accumulation units (these raise
+  your cost, so gains may be overstated), equalisation, dealing costs that
+  aren't in the logged amount, and anything that widens the basic-rate band,
+  such as pension contributions. It's a planning estimate, not tax advice.
+
 ### Tests
 
 ```bash
 python -m unittest discover -s tests
+node --test tests/*.test.mjs
 ```
 
-The tests run offline: sample FT responses, and the holdings maths on a small
-made-up database.
+The tests run offline: sample FT responses, the holdings maths on a small
+made-up database, and the tax rules on worked examples.
 
 ## Why FT Markets
 

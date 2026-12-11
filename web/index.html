@@ -94,6 +94,32 @@
       <p class="caption" id="table-caption"></p>
       <div class="table-wrap"><table class="data" id="holdings-table"></table></div>
     </div>
+
+    <div class="card hidden" id="cgt-card">
+      <h2>Capital gains tax (estimate)</h2>
+      <p class="caption" id="cgt-caption"></p>
+      <div class="cgt-incomes" id="cgt-incomes"></div>
+      <div class="table-wrap"><table class="data" id="cgt-table"></table></div>
+      <h3 class="cgt-sub">By fund</h3>
+      <p class="caption">Cost is the average cost of the units still held (HMRC's "Section 104 pool"), after earlier sales.</p>
+      <div class="table-wrap"><table class="data" id="cgt-funds"></table></div>
+      <div id="cgt-history-wrap" class="hidden">
+        <h3 class="cgt-sub">Sales so far, by tax year</h3>
+        <div class="table-wrap"><table class="data" id="cgt-history"></table></div>
+      </div>
+      <ul class="cgt-warnings" id="cgt-warnings"></ul>
+      <details class="cgt-how">
+        <summary>How this is worked out</summary>
+        <ul>
+          <li>Only accounts that aren't ISAs, SIPPs or pensions are included. Each person has their own allowance and pool, across all their taxable accounts.</li>
+          <li>Each sale's cost uses HMRC's matching rules: units bought the same day first, then units bought in the next 30 days, then the average cost of everything else held.</li>
+          <li>Annual exempt amount: £3,000 a year from April 2024 (£6,000 in 2023/24, £12,300 before that). Losses from earlier years reduce later gains, but only down to the allowance.</li>
+          <li>Rates: 18% for gains that fit in the basic-rate band left after income, 24% above it (10% and 20% for sales before 30 October 2024). With no income entered, 24% is assumed.</li>
+          <li>Not included: notional distributions on accumulation units, which add to your cost (so gains here may be overstated; check the fund's annual tax voucher); equalisation; dealing costs not in the amount you logged; personal pension contributions or Gift Aid, which widen the basic-rate band.</li>
+          <li>Losses only count if they're reported to HMRC within 4 years. This is a planning estimate, not tax advice.</li>
+        </ul>
+      </details>
+    </div>
   </section>
 </main>
 <script type="module" src="app.js"></script>
