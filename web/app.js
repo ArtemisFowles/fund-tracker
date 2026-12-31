@@ -431,6 +431,26 @@ function renderPie(sel, end, dim, suffix) {
   const slices = [...groups.values()].sort((a, b) => (a.key === "__other__") - (b.key === "__other__") || b.value - a.value);
   const total = slices.reduce((t, s) => t + s.value, 0);
 
+  // Anything with no slice gets a line saying why, so a missing owner or
+  // account isn't a mystery. (Not for funds: the price list can hold funds
+  // nobody has bought.)
+  const missing = [];
+  if (dim !== "fund" && dimKeys(dim).length <= SLOTS) {
+    for (const k of dimKeys(dim)) {
+      if (groups.has(k)) continue;
+      const all = data.holdings.filter(h => keyOf(h, dim) === k);
+      const ticked = all.filter(selected);
+      let why;
+      if (!all.length) why = "no entries yet";
+      else if (!ticked.length) why = "hidden by the filters above";
+      else {
+        const warn = ticked.find(h => h.warning && !(h.value[end] > 0.005));
+        why = warn ? `${fundLabel(warn.isin)}: ${warn.warning}` : "worth £0 on this date";
+      }
+      missing.push({ name: labelOf(dim, k), why });
+    }
+  }
+
   document.getElementById("pie-title" + suffix).textContent = `Share of holdings by ${PIE_TITLES[dim]}`;
   document.getElementById("pie-caption" + suffix).textContent =
     `Value on ${fmtDate(data.dates[end], true)} of the holdings ticked in the filters above.` +
@@ -467,7 +487,7 @@ function renderPie(sel, end, dim, suffix) {
       const [x0, y0] = pt(R, a0), [x1, y1] = pt(R, a1), [x2, y2] = pt(r, a1), [x3, y3] = pt(r, a0);
       path = mk("path", {
         d: `M${x0},${y0}A${R},${R} 0 ${large} 1 ${x1},${y1}L${x2},${y2}A${r},${r} 0 ${large} 0 ${x3},${y3}Z`,
-        fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2, "stroke-linejoin": "round",
+        fill: s.color, stroke: "var(--surface-1)", "stroke-width": frac < 0.03 ? 0.75 : 2, "stroke-linejoin": "round",
       }, svg);
     }
     path.setAttribute("tabindex", "0");
@@ -513,6 +533,13 @@ function renderPie(sel, end, dim, suffix) {
     tr.addEventListener("pointerenter", () => { box.classList.add("hovering"); s.path.classList.add("on"); tr.classList.add("on"); });
     tr.addEventListener("pointerleave", () => { box.classList.remove("hovering"); s.path.classList.remove("on"); tr.classList.remove("on"); });
     rows.set(s.key, tr);
+  }
+  for (const m of missing) {
+    const tr = body.insertRow();
+    tr.className = "muted";
+    tr.insertCell();
+    tr.insertCell().textContent = m.name;
+    const c = tr.insertCell(); c.colSpan = 2; c.className = "num"; c.textContent = m.why;
   }
 }
 
