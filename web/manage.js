@@ -220,7 +220,7 @@ function buildForm() {
   if (editing) {
     const cancel = document.createElement("button");
     cancel.className = "btn"; cancel.type = "button"; cancel.textContent = "Cancel";
-    cancel.onclick = () => { editing = null; buildForm(); };
+    cancel.onclick = () => { editing = null; buildForm(); buildList(); };
     buttons.appendChild(cancel);
   }
   form.appendChild(buttons);
@@ -268,10 +268,106 @@ function buildForm() {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Filters for the transactions and savings lists, to find entries to fix.
+// Kept per tab while this browser tab is open.
+// ---------------------------------------------------------------------------
+const FILTER_KEY = "fund-tracker-list-filters-v1";
+let listFilters = {};
+try { listFilters = JSON.parse(sessionStorage.getItem(FILTER_KEY) || "{}") || {}; } catch { /* none */ }
+const FILTERABLE = {
+  transactions: { typeField: "action", typeLabel: "Buy or sell", types: [["buy", "Buy"], ["sell", "Sell"]], fund: true },
+  savings: { typeField: "entry_type", typeLabel: "Entry", types: [["balance", "Balance update"], ["deposit", "Deposit"], ["withdrawal", "Withdrawal"]] },
+};
+const filtersFor = () => (listFilters[tab] ||= {});
+function saveFilters() { try { sessionStorage.setItem(FILTER_KEY, JSON.stringify(listFilters)); } catch { /* not remembered */ } }
+
+function matchesFilters(row) {
+  const f = filtersFor(), cfg = FILTERABLE[tab];
+  if (f.account && String(row.account_id) !== f.account) return false;
+  if (cfg.fund && f.fund && row.isin !== f.fund) return false;
+  if (f.type && row[cfg.typeField] !== f.type) return false;
+  if (f.from && row.date < f.from) return false;
+  if (f.to && row.date > f.to) return false;
+  if (f.q) {
+    const hay = [row.notes, row.units, row.amount_gbp, row.amount_gbp?.toFixed?.(2), row.isin, cfg.fund ? fundName(row.isin) : "", accName(row.account_id)]
+      .filter(v => v != null).join(" ").toLowerCase();
+    if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
+  }
+  return true;
+}
+
+function buildFilters() {
+  const box = document.getElementById("list-filters");
+  const cfg = FILTERABLE[tab];
+  box.textContent = "";
+  box.classList.toggle("hidden", !cfg || !rows.length);
+  if (!cfg || !rows.length) return;
+  const f = filtersFor();
+  const used = new Set(rows.map(r => r.account_id));
+  const field = (label, input, key) => {
+    input.value = f[key] || "";
+    // A remembered choice that's no longer in the list (e.g. its entries were deleted) is dropped.
+    if (f[key] && input.value !== f[key]) { delete f[key]; saveFilters(); }
+    input.addEventListener(input.type === "search" ? "input" : "change", () => {
+      if (input.value) f[key] = input.value; else delete f[key];
+      saveFilters(); buildList();
+    });
+    const l = document.createElement("label");
+    l.append(label, input);
+    box.appendChild(l);
+  };
+  const select = (all, options) => {
+    const s = document.createElement("select");
+    for (const [v, text] of [["", all], ...options]) { const o = document.createElement("option"); o.value = v; o.textContent = text; s.appendChild(o); }
+    return s;
+  };
+  field("Account", select("All accounts", accounts.filter(a => used.has(a.id)).map(a => [String(a.id), `${a.name} (${a.owner})`])), "account");
+  if (cfg.fund) {
+    const isins = [...new Set(rows.map(r => r.isin))];
+    field("Fund", select("All funds", isins.map(i => [i, fundName(i)]).sort((a, b) => a[1].localeCompare(b[1]))), "fund");
+  }
+  field(cfg.typeLabel, select("All", cfg.types), "type");
+  const from = document.createElement("input"); from.type = "date";
+  field("From", from, "from");
+  const to = document.createElement("input"); to.type = "date";
+  field("To", to, "to");
+  const q = document.createElement("input"); q.type = "search"; q.placeholder = "Notes, units or amount";
+  field("Search", q, "q");
+  const clear = document.createElement("button");
+  clear.type = "button"; clear.className = "btn"; clear.textContent = "Clear filters";
+  clear.onclick = () => { listFilters[tab] = {}; saveFilters(); buildFilters(); buildList(); };
+  const summary = document.createElement("p");
+  summary.className = "filter-summary muted"; summary.id = "filter-summary";
+  box.append(clear, summary);
+}
+
 function buildList() {
   const t = TABS[tab];
   const table = document.getElementById("list");
   table.textContent = "";
+  const shown = FILTERABLE[tab] ? rows.filter(matchesFilters) : rows;
+  const summary = document.getElementById("filter-summary");
+  if (summary) {
+    let text = shown.length === rows.length ? `All ${rows.length} entries` : `Showing ${shown.length} of ${rows.length} entries`;
+    const f = filtersFor();
+    // Net units only make sense for a single fund (in one account, or across all).
+    if (tab === "transactions" && shown.length && new Set(shown.map(r => r.isin)).size === 1) {
+      const bought = shown.filter(r => r.action === "buy").reduce((s, r) => s + r.units, 0);
+      const sold = shown.filter(r => r.action === "sell").reduce((s, r) => s + r.units, 0);
+      const u = v => v.toLocaleString("en-GB", { maximumFractionDigits: 4 });
+      text += ` · units bought ${u(bought)}, sold ${u(sold)}, net ${u(bought - sold)}`;
+      if (!f.from && !f.to && !f.q && !f.type && new Set(shown.map(r => r.account_id)).size === 1) text += " (should match the units your platform shows for this account)";
+    }
+    summary.textContent = text + ".";
+  }
+  if (rows.length && !shown.length) {
+    const r = table.insertRow();
+    const c = r.insertCell();
+    c.className = "muted";
+    c.textContent = "No entries match these filters.";
+    return;
+  }
   if (!rows.length) {
     const r = table.insertRow();
     const c = r.insertCell();
@@ -283,14 +379,15 @@ function buildList() {
   for (const [h, , cls] of t.columns) { const th = document.createElement("th"); th.textContent = h; if (cls) th.className = cls; head.appendChild(th); }
   head.appendChild(document.createElement("th"));
   const body = table.createTBody();
-  for (const row of rows) {
+  for (const row of shown) {
     const r = body.insertRow();
+    if (editing && editing[t.key] === row[t.key]) r.className = "editing";
     for (const [, fn, cls] of t.columns) { const c = r.insertCell(); c.textContent = fn(row) ?? ""; if (cls) c.className = cls; }
     const c = r.insertCell();
     c.style.whiteSpace = "nowrap";
     const edit = document.createElement("button");
     edit.className = "btn small"; edit.textContent = "Edit";
-    edit.onclick = () => { editing = row; buildForm(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    edit.onclick = () => { editing = row; buildForm(); buildList(); window.scrollTo({ top: 0, behavior: "smooth" }); };
     const del = document.createElement("button");
     del.className = "btn small danger"; del.textContent = "Delete";
     del.style.marginLeft = "6px";
@@ -718,6 +815,7 @@ async function refresh() {
   [accounts, funds] = await Promise.all([api("GET", "accounts"), api("GET", "funds")]);
   rows = tab === "accounts" ? accounts : tab === "funds" ? funds : await api("GET", TABS[tab].url);
   buildForm();
+  buildFilters();
   buildList();
 }
 
