@@ -39,6 +39,7 @@ const state = {
   range: saved.range || "ALL",
   groupBy: saved.groupBy || "none",
   pieBy: saved.pieBy || "fund",
+  pieBy2: saved.pieBy2 || "owner",
   subtle: !!saved.subtle,
   // Store what is *unticked*, so new accounts and funds appear ticked.
   excluded: Object.fromEntries(["owner", "account_type", "provider", "account", "fund"]
@@ -47,7 +48,7 @@ const state = {
 function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      range: state.range, groupBy: state.groupBy, pieBy: state.pieBy, subtle: state.subtle,
+      range: state.range, groupBy: state.groupBy, pieBy: state.pieBy, pieBy2: state.pieBy2, subtle: state.subtle,
       excluded: Object.fromEntries(Object.entries(state.excluded).map(([k, s]) => [k, [...s]])),
     }));
   } catch { /* not remembered this time */ }
@@ -205,9 +206,11 @@ function buildFilters() {
     wrap.appendChild(det);
   }
 
-  const pb = document.getElementById("pie-by");
-  pb.value = state.pieBy;
-  pb.onchange = () => { state.pieBy = pb.value; persist(); render(); };
+  for (const [id, key] of [["pie-by", "pieBy"], ["pie-by-2", "pieBy2"]]) {
+    const pb = document.getElementById(id);
+    pb.value = state[key];
+    pb.onchange = () => { state[key] = pb.value; persist(); render(); };
+  }
 
   const gb = document.getElementById("group-by");
   gb.value = state.groupBy;
@@ -402,7 +405,8 @@ function render() {
     emptyText: "Tick a fund to compare.",
   });
 
-  renderPie(sel, end);
+  renderPie(sel, end, state.pieBy, "");
+  renderPie(sel, end, state.pieBy2, "-2");
   renderTable(sel, end);
   renderCgt();
 }
@@ -414,8 +418,8 @@ const PIE_TITLES = {
   fund: "fund", account_type: "account type", owner: "owner", account: "account",
   provider: "bank or platform", kind: "invested and savings",
 };
-function renderPie(sel, end) {
-  const dim = state.pieBy;
+// Two donuts side by side, each with its own "Show by" (ids end in suffix).
+function renderPie(sel, end, dim, suffix) {
   const groups = new Map();
   for (const h of sel) {
     const v = h.value[end];
@@ -427,12 +431,12 @@ function renderPie(sel, end) {
   const slices = [...groups.values()].sort((a, b) => (a.key === "__other__") - (b.key === "__other__") || b.value - a.value);
   const total = slices.reduce((t, s) => t + s.value, 0);
 
-  document.getElementById("pie-title").textContent = `Share of holdings by ${PIE_TITLES[dim]}`;
-  document.getElementById("pie-caption").textContent =
+  document.getElementById("pie-title" + suffix).textContent = `Share of holdings by ${PIE_TITLES[dim]}`;
+  document.getElementById("pie-caption" + suffix).textContent =
     `Value on ${fmtDate(data.dates[end], true)} of the holdings ticked in the filters above.` +
     (dim === "fund" ? " Cash savings show as one slice." : "");
-  const box = document.getElementById("pie");
-  const table = document.getElementById("pie-table");
+  const box = document.getElementById("pie" + suffix);
+  const table = document.getElementById("pie-table" + suffix);
   box.textContent = ""; table.textContent = "";
   const NS = "http://www.w3.org/2000/svg";
   const mk = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent?.appendChild(e); return e; };

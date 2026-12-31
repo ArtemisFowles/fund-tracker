@@ -66,6 +66,7 @@
       <div class="chart short" id="compare-chart"></div>
     </div>
 
+    <div class="pie-pair">
     <div class="card">
       <div class="card-head">
         <div class="grow">
@@ -88,6 +89,29 @@
         <div class="table-wrap"><table class="data pie-legend" id="pie-table"></table></div>
       </div>
     </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="grow">
+          <h2 id="pie-title-2">Share of holdings by owner</h2>
+          <p class="caption" id="pie-caption-2"></p>
+        </div>
+        <label class="inline muted">Show by
+          <select id="pie-by-2" class="select">
+            <option value="fund">Fund</option>
+            <option value="account_type">Account type</option>
+            <option value="owner">Owner</option>
+            <option value="account">Account</option>
+            <option value="provider">Bank or platform</option>
+            <option value="kind">Invested / savings</option>
+          </select>
+        </label>
+      </div>
+      <div class="pie-wrap">
+        <div class="pie" id="pie-2"></div>
+        <div class="table-wrap"><table class="data pie-legend" id="pie-table-2"></table></div>
+      </div>
+    </div>
+    </div><!-- .pie-pair -->
 
     <div class="card">
       <h2>Holdings now</h2>

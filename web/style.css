@@ -83,6 +83,14 @@ header.top .btn[aria-pressed="true"] { background: var(--teal); color: #ffffff; 
 table.pie-legend td:first-child { width: 18px; }
 table.pie-legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; vertical-align: -1px; }
 table.pie-legend tr.on td { background: var(--surface-2); }
+/* Two pie cards side by side on wide screens, each with the donut above its legend. */
+.pie-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); column-gap: 16px; }
+.pie-pair > .card { min-width: 0; }
+@media (min-width: 960px) {
+  .pie-pair .pie-wrap { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px; }
+  .pie-pair .pie { max-width: 240px; }
+  .pie-pair .table-wrap { width: 100%; }
+}
 @media (max-width: 640px) { .pie-wrap { grid-template-columns: minmax(0, 1fr); } .pie { margin: 0 auto; max-width: 260px; } }
 
 main { max-width: 1200px; margin: 0 auto; padding: 16px 20px 48px; }
