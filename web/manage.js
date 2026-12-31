@@ -46,10 +46,10 @@ const TABS = {
     url: "transactions",
     key: "id",
     fields: [
-      { name: "date", label: "Date", type: "date", default: today },
-      { name: "account_id", label: "Account", type: "select", options: () => accounts.filter(a => a.kind === "invest").map(a => [a.id, `${a.name} (${a.owner})`]), number: true },
-      { name: "isin", label: "Fund", type: "select", options: () => funds.map(f => [f.isin, `${f.label || f.name} · ${f.isin}`]) },
-      { name: "action", label: "Buy or sell", type: "select", options: () => [["buy", "Buy"], ["sell", "Sell"]] },
+      { name: "date", label: "Date", type: "date", default: today, sticky: true },
+      { name: "account_id", label: "Account", type: "select", options: () => accounts.filter(a => a.kind === "invest").map(a => [a.id, `${a.name} (${a.owner})`]), number: true, sticky: true },
+      { name: "isin", label: "Fund", type: "select", options: () => funds.map(f => [f.isin, `${f.label || f.name} · ${f.isin}`]), sticky: true },
+      { name: "action", label: "Buy or sell", type: "select", options: () => [["buy", "Buy"], ["sell", "Sell"]], sticky: true },
       { name: "units", label: "Units", type: "number", step: "any" },
       { name: "amount_gbp", label: "Amount £ (optional)", type: "number", step: "0.01", required: false },
       { name: "notes", label: "Notes", type: "text", required: false },
@@ -70,9 +70,9 @@ const TABS = {
     url: "savings",
     key: "id",
     fields: [
-      { name: "date", label: "Date", type: "date", default: today },
-      { name: "account_id", label: "Account", type: "select", options: () => accounts.filter(a => a.kind === "savings").map(a => [a.id, `${a.name} (${a.owner})`]), number: true },
-      { name: "entry_type", label: "Entry", type: "select", options: () => [["balance", "Balance update"], ["deposit", "Deposit"], ["withdrawal", "Withdrawal"]] },
+      { name: "date", label: "Date", type: "date", default: today, sticky: true },
+      { name: "account_id", label: "Account", type: "select", options: () => accounts.filter(a => a.kind === "savings").map(a => [a.id, `${a.name} (${a.owner})`]), number: true, sticky: true },
+      { name: "entry_type", label: "Entry", type: "select", options: () => [["balance", "Balance update"], ["deposit", "Deposit"], ["withdrawal", "Withdrawal"]], sticky: true },
       { name: "amount_gbp", label: "Amount £", type: "number", step: "0.01" },
       { name: "notes", label: "Notes", type: "text", required: false },
     ],
@@ -141,6 +141,17 @@ function msg(text, cls) {
   m.className = "msg" + (cls ? " " + cls : "");
 }
 
+// Fields marked sticky (date, account, fund, buy or sell) keep the value you
+// last chose, so entering a run of transactions doesn't reset them after each
+// Add. Remembered for this browser tab only.
+const STICKY_KEY = "fund-tracker-entry-sticky-v1";
+let sticky = {};
+try { sticky = JSON.parse(sessionStorage.getItem(STICKY_KEY) || "{}") || {}; } catch { /* defaults */ }
+function remember(tabName, name, value) {
+  (sticky[tabName] ||= {})[name] = value;
+  try { sessionStorage.setItem(STICKY_KEY, JSON.stringify(sticky)); } catch { /* not remembered */ }
+}
+
 function buildForm() {
   const t = TABS[tab];
   document.getElementById("list").closest(".card").classList.toggle("hidden", !!t.custom);
@@ -188,8 +199,14 @@ function buildForm() {
     }
     input.name = f.name;
     if (f.required !== false) input.required = true;
-    const val = editing ? editing[f.name] : f.default?.();
+    let val = editing ? editing[f.name] : f.default?.();
+    if (!editing && f.sticky && sticky[tab]?.[f.name] != null) {
+      const last = String(sticky[tab][f.name]);
+      // Use it only if it's still a choice (e.g. the account wasn't deleted).
+      if (f.type !== "select" || f.options().some(([v]) => String(v) === last)) val = last;
+    }
     if (val != null) input.value = val;
+    if (!editing && f.sticky) input.addEventListener("change", () => remember(tab, f.name, input.value));
     if (editing && f.lockOnEdit) input.disabled = true;
     lab.appendChild(input);
     form.appendChild(lab);
@@ -236,9 +253,13 @@ function buildForm() {
         const out = await api("POST", t.url, body);
         done = tab === "funds" ? `Added, with ${out.prices_added} prices.` : "Added.";
       }
+      if (!editing) for (const f of t.fields) if (f.sticky && body[f.name] != null) remember(tab, f.name, body[f.name]);
+      const wasAdding = !editing;
       editing = null;
       await refresh();
       msg(done, "ok");
+      // Ready for the next one: straight into the first box that was cleared.
+      if (wasAdding) document.getElementById("form").querySelector("input:not([type=date]):not([disabled])")?.focus();
     } catch (e) {
       msg(e.message, "error");
     } finally {
